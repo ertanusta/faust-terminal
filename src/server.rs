@@ -190,7 +190,7 @@ impl Hub {
         self.publish_claude(&inner);
     }
 
-    /// The file where Claude in the panes writes its remaining usage.
+    /// The file where Claude in the panes writes the account's usage.
     fn usage_file(&self) -> PathBuf {
         self.config.settings.with_file_name("claude-usage.json")
     }
@@ -203,11 +203,12 @@ impl Hub {
         loop {
             tick.tick().await;
             let panes: Vec<_> = self.inner.lock().unwrap().panes.iter().filter_map(|(id, p)| Some((*id, p.tty?))).collect();
-            let found = tracker.scan(&panes, sessions::process);
+            let mut found = tracker.scan(&panes, sessions::process);
             let usage = meter.read();
             let mut inner = self.inner.lock().unwrap();
             // It may have been turned off during the scan.
             if inner.watcher.is_none() { return }
+            inner.workspace.label(&mut found);
             if inner.sessions != found || inner.usage != *usage {
                 inner.sessions = found;
                 inner.usage = usage.clone();
@@ -216,8 +217,15 @@ impl Hub {
         }
     }
 
-    fn publish_state(&self, inner: &Inner) {
+    fn publish_state(&self, inner: &mut Inner) {
         let _ = self.events.send(Event::Text(self.state(inner).to_string().into()));
+        // A renamed or closed tab changes what its sessions are called.
+        let mut sessions = inner.sessions.clone();
+        inner.workspace.label(&mut sessions);
+        if sessions != inner.sessions {
+            inner.sessions = sessions;
+            self.publish_claude(inner);
+        }
     }
 
     /// Starts a shell for a pane already added to `inner.workspace`.
@@ -287,7 +295,7 @@ impl Hub {
         let Some(mut pane) = inner.panes.remove(&id) else { return };
         let _ = pane.killer.kill();
         inner.workspace.close(id);
-        self.publish_state(&inner);
+        self.publish_state(&mut inner);
     }
 
     fn open(self: &Arc<Self>, tab: Option<u32>, cols: u16, rows: u16, cwd: Option<PathBuf>) -> anyhow::Result<()> {
@@ -300,7 +308,7 @@ impl Hub {
             inner.workspace.close(id);
             return Err(e);
         }
-        self.publish_state(&inner);
+        self.publish_state(&mut inner);
         Ok(())
     }
 
@@ -323,12 +331,12 @@ impl Hub {
             Command::Activate { tab } => {
                 let mut inner = self.inner.lock().unwrap();
                 inner.workspace.activate(tab);
-                self.publish_state(&inner);
+                self.publish_state(&mut inner);
             }
             Command::Rename { tab, name } => {
                 let mut inner = self.inner.lock().unwrap();
                 inner.workspace.rename(tab, &name);
-                self.publish_state(&inner);
+                self.publish_state(&mut inner);
             }
             Command::Ls { path } => {
                 let entries = files::list_dir(&path)?;

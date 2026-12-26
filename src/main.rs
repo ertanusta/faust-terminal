@@ -38,7 +38,6 @@ const LEAVE_MS: u64 = 600;
 enum Message {
     Ready,
     Engaged,
-    Pin(bool),
     Full(bool),
     Hide,
     Quit,
@@ -130,8 +129,6 @@ fn main() -> anyhow::Result<()> {
             let message = match request.body().as_str() {
                 "ready" => Message::Ready,
                 "engaged" => Message::Engaged,
-                "pin" => Message::Pin(true),
-                "unpin" => Message::Pin(false),
                 "full" => Message::Full(true),
                 "window" => Message::Full(false),
                 "hide" => Message::Hide,
@@ -176,7 +173,6 @@ fn main() -> anyhow::Result<()> {
     let started = Instant::now();
     let mut dwell = Dwell::default();
     let mut shown = false;
-    let mut pinned = false;
     let mut full = true;
     let mut engaged = false;
     let mut outside_since: Option<Instant> = None;
@@ -218,13 +214,12 @@ fn main() -> anyhow::Result<()> {
         match event {
             Event::NewEvents(tao::event::StartCause::Init) => menu.init_for_nsapp(),
             Event::UserEvent(Message::Ready) if debug_show => {
-                (show_now, pinned) = (true, true);
+                show_now = true;
                 eprintln!("window {}", ns_window.windowNumber());
                 cycle_at = debug_cycle.then(|| Instant::now() + Duration::from_secs(12));
             }
             Event::UserEvent(Message::Ready) => {}
             Event::UserEvent(Message::Engaged) => engaged = true,
-            Event::UserEvent(Message::Pin(on)) => pinned = on,
             Event::UserEvent(Message::Hide) => hide = true,
             Event::UserEvent(Message::Hotkey) => {
                 (show, hide) = (!shown, shown);
@@ -244,7 +239,7 @@ fn main() -> anyhow::Result<()> {
             Event::WindowEvent { event: WindowEvent::MouseInput { state: ElementState::Pressed, .. }, window_id, .. } if window_id != window.id() => {
                 (show, agents, engaged) = (!shown, true, true);
             }
-            Event::WindowEvent { event: WindowEvent::Focused(false), window_id, .. } if window_id == window.id() && shown && !pinned => {
+            Event::WindowEvent { event: WindowEvent::Focused(false), window_id, .. } if window_id == window.id() && shown && !debug_show => {
                 let swiped = blur::since_swipe() < blur::SWIPE_MS;
                 let direct = !swiped && (blur::since_click() < 400 || blur::since_modifier() < 150 || front_app() != before || !blur::dock_layer());
                 hide = blur.lost(started.elapsed().as_millis() as u64, direct) == Next::Hide;
@@ -267,7 +262,7 @@ fn main() -> anyhow::Result<()> {
                         if !shown {
                             show = true;
                             engaged = false;
-                        } else if full && !pinned {
+                        } else if full && !debug_show {
                             // In full screen, going to the notch again closes the panel.
                             hide = true;
                         }
@@ -307,7 +302,7 @@ fn main() -> anyhow::Result<()> {
                         Next::Refocus => refocus = true,
                     }
                 }
-                if shown && !pinned && !engaged && !away && !panel.contains(mouse.x, mouse.y) {
+                if shown && !debug_show && !engaged && !away && !panel.contains(mouse.x, mouse.y) {
                     let since = *outside_since.get_or_insert_with(Instant::now);
                     hide |= since.elapsed() >= Duration::from_millis(LEAVE_MS);
                 } else {
@@ -362,7 +357,7 @@ fn main() -> anyhow::Result<()> {
             NSApplication::sharedApplication(mtm).hide(None);
         }
         lively = moved_at.elapsed() < ALERT.max(Duration::from_millis(settings.hover_ms * 2)) || hide_at.is_some() || cycle_at.is_some()
-            || reveal.running() || bubble.as_ref().is_some_and(Bubble::lively) || shown && !pinned && !engaged
+            || reveal.running() || bubble.as_ref().is_some_and(Bubble::lively) || shown && !debug_show && !engaged
             || blur.waiting(started.elapsed().as_millis() as u64).is_some();
     })
 }

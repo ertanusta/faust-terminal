@@ -11,7 +11,10 @@ pub struct Alert {
     /// Something is needed from the user; otherwise a session has finished its work.
     pub waiting: bool,
     pub color: u8,
+    /// Name of the tab.
     pub who: String,
+    /// Name of the directory; empty if it adds nothing.
+    pub dir: String,
     pub what: &'static str,
 }
 
@@ -43,16 +46,15 @@ impl Alerts {
             return None;
         }
         if let Some(first) = waiting.iter().find(|s| !self.seen.contains(&key(s))) {
-            let (who, what) = match waiting.len() {
-                1 => (name(first), reason(first)),
-                n => (format!("{n} sessions"), "need you"),
-            };
-            return Some(Alert { waiting: true, color: first.color, who, what });
+            return Some(match waiting.len() {
+                1 => alert(first, true, reason(first)),
+                n => Alert { waiting: true, color: first.color, who: format!("{n} sessions"), dir: String::new(), what: "need you" },
+            });
         }
         let s = self.done.as_ref().filter(|(_, until)| now_ms < *until)
             .and_then(|(id, _)| sessions.iter().find(|s| s.id == *id && s.status == "idle"));
         if s.is_none() { self.done = None }
-        s.map(|s| Alert { waiting: false, color: s.color, who: name(s), what: "is done" })
+        s.map(|s| alert(s, false, "is done"))
     }
 }
 
@@ -63,9 +65,13 @@ fn reason(s: &Session) -> &'static str {
     else { "needs you" }
 }
 
-fn name(s: &Session) -> String {
-    let full = if s.project.is_empty() { &s.name } else { &s.project };
-    if full.chars().count() <= MAX_NAME { return full.clone() }
+fn alert(s: &Session, waiting: bool, what: &'static str) -> Alert {
+    let dir = if s.project == s.tab { "" } else { &s.project };
+    Alert { waiting, color: s.color, who: short(&s.tab), dir: short(dir), what }
+}
+
+fn short(full: &str) -> String {
+    if full.chars().count() <= MAX_NAME { return full.into() }
     full.chars().take(MAX_NAME - 1).chain(['…']).collect()
 }
 
@@ -74,7 +80,7 @@ mod tests {
     use super::*;
 
     fn s(id: &str, status: &str, since: u64) -> Session {
-        Session { id: id.into(), project: id.into(), status: status.into(), since, ..Default::default() }
+        Session { id: id.into(), tab: id.into(), status: status.into(), since, ..Default::default() }
     }
     fn text(a: Option<Alert>) -> Option<String> { a.map(|a| format!("{} {}", a.who, a.what)) }
     fn see(a: &mut Alerts, list: &[Session], open: bool, now: u64) -> Option<String> { text(a.update(list, open, now)) }
@@ -131,5 +137,11 @@ mod tests {
         let mut a = Alerts::default();
         let got = a.update(&[s(&"é".repeat(40), "waiting", 1)], false, 0).unwrap();
         assert_eq!(got.who, "é".repeat(23) + "…");
+    }
+
+    #[test]
+    fn the_directory_is_shown_unless_the_tab_has_the_same_name() {
+        let dir = |tab: &str| Alerts::default().update(&[Session { project: "web".into(), ..s(tab, "waiting", 1) }], false, 0).unwrap().dir;
+        assert_eq!((dir("Tab 2").as_str(), dir("web").as_str()), ("web", ""));
     }
 }

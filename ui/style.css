@@ -15,7 +15,8 @@ button:hover { background:var(--surface); color:var(--text); }
 button:focus-visible { outline:2px solid var(--accent); }
 button.on { color:var(--accent); }
 #tabs { display:flex; gap:2px; min-width:0; overflow:auto; scrollbar-width:none; }
-#tabs button.on { background:var(--surface); color:var(--text); box-shadow:inset 0 -2px var(--accent); }
+#tabs button::before { content:''; display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:6px; vertical-align:1.5px; background:var(--tab); }
+#tabs button.on { background:var(--surface); color:var(--text); box-shadow:inset 0 -2px var(--tab); }
 .tab-name { width:140px; background:var(--surface); color:var(--text); font:inherit; border:0; border-radius:7px; padding:4px 9px; outline:1px solid var(--accent); }
 #note { color:var(--accent); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 #usage { flex:none; display:flex; gap:8px; padding:0 6px; color:var(--dim); white-space:nowrap; font-variant-numeric:tabular-nums; cursor:default; }
@@ -51,6 +52,7 @@ body.no-tree #side, body.agents #side, body.agents #grids, body:not(.agents) #ag
 .tile header b { font-size:13px; font-weight:600; }
 .t-top, .t-status { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .t-top span { color:var(--dim); margin-left:7px; }
+.t-top small { color:var(--dim); font-size:11px; margin-left:6px; }
 .t-status { margin-top:1px; color:var(--dim); }
 .tile header time, .tile header button { padding-bottom:8px; color:var(--dim); }
 .tile .pane { flex:1; }
@@ -63,6 +65,8 @@ canvas { flex:none; display:block; image-rendering:pixelated; }
 #rest:empty { display:none; }
 #rest button { flex:none; display:flex; align-items:center; gap:8px; padding:2px 12px 2px 4px; }
 #rest b { color:var(--text); font-weight:500; margin-right:5px; }
+#rest small:empty { display:none; }
+#rest small { font-size:10.5px; opacity:.8; margin-right:9px; }
 #tree-head { display:flex; align-items:center; padding:4px 6px 4px 12px; color:var(--dim); }
 #root-name { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #files { overflow:auto; flex:1; padding-bottom:12px; }

@@ -109,7 +109,7 @@ async fn claude_sessions_appear_in_their_pane_and_can_be_turned_off() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn remaining_usage_reaches_the_page() {
+async fn usage_reaches_the_page() {
     let dir = tempfile::tempdir().unwrap();
     let addr = start(sh(), dir.path()).await;
     let mut c = Client::connect(addr, TOKEN).await;
@@ -122,7 +122,7 @@ async fn remaining_usage_reaches_the_page() {
         let m = c.until("claude").await;
         if m["usage"]["at"].as_u64().unwrap() > 0 { break m["usage"].clone(); }
     };
-    assert_eq!((&usage["seven_day"], &usage["five_hour"]), (&json!({"left":75,"resets_at":99}), &json!(null)));
+    assert_eq!((&usage["seven_day"], &usage["five_hour"]), (&json!({"used":25,"resets_at":99}), &json!(null)));
 }
 
 #[tokio::test(flavor = "multi_thread")]

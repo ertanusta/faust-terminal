@@ -1,4 +1,4 @@
-//! Remaining usage of the Claude account (5-hour and weekly).
+//! Usage of the Claude account (5-hour and weekly).
 //!
 //! Claude Code gives this information only to the status line command. `claude` in Faust's panes
 //! (shell/faust.zsh) writes that JSON to a file; it is read here, without connecting to the account.
@@ -8,8 +8,8 @@ use std::{collections::HashMap, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Window {
-    /// Percentage left.
-    pub left: u8,
+    /// Percentage used, as Claude Code shows it.
+    pub used: u8,
     /// When it resets (Unix seconds).
     pub resets_at: u64,
 }
@@ -69,7 +69,7 @@ impl Meter {
 
 fn window(v: &Value) -> Option<Window> {
     Some(Window {
-        left: (100.0 - v["used_percentage"].as_f64()?).round().clamp(0.0, 100.0) as u8,
+        used: v["used_percentage"].as_f64()?.round().clamp(0.0, 100.0) as u8,
         resets_at: v["resets_at"].as_f64()? as u64,
     })
 }
@@ -86,18 +86,18 @@ mod tests {
         let m = Meter::new(d.path().join("usage.json"));
         (d, m)
     }
-    fn left(u: &Usage) -> (Option<u8>, Option<u8>) {
-        (u.five_hour.as_ref().map(|w| w.left), u.seven_day.as_ref().map(|w| w.left))
+    fn used(u: &Usage) -> (Option<u8>, Option<u8>) {
+        (u.five_hour.as_ref().map(|w| w.used), u.seven_day.as_ref().map(|w| w.used))
     }
 
     #[test]
-    fn turns_used_into_left() {
+    fn reads_both_windows() {
         let (_d, mut m) = meter();
         assert_eq!(*m.read(), Usage::default());
         std::fs::write(&m.path, json("a", 10, 37.6, 120.0)).unwrap();
         let u = m.read().clone();
-        assert_eq!(u.five_hour, Some(Window { left: 62, resets_at: 5000 }));
-        assert_eq!(u.seven_day, Some(Window { left: 0, resets_at: 9000 }));
+        assert_eq!(u.five_hour, Some(Window { used: 38, resets_at: 5000 }));
+        assert_eq!(u.seven_day, Some(Window { used: 100, resets_at: 9000 }));
         assert!(u.at > 0);
     }
 
@@ -105,15 +105,15 @@ mod tests {
     fn an_idle_session_redrawing_does_not_bring_back_old_numbers() {
         let (_d, mut m) = meter();
         for (text, want) in [
-            (json("a", 10, 20.0, 5.0), (80, 95)),
-            (json("bb", 10, 50.0, 6.0), (50, 94)),
+            (json("a", 10, 20.0, 5.0), (20, 5)),
+            (json("bb", 10, 50.0, 6.0), (50, 6)),
             // "a" was redrawn without a new reply.
-            (json("a", 10, 20.0, 5.0), (50, 94)),
+            (json("a", 10, 20.0, 5.0), (50, 6)),
             // The limit can reset early: a drop that comes with a new reply is valid.
-            (json("bb", 1000, 1.0, 1.0), (99, 99)),
+            (json("bb", 1000, 1.0, 1.0), (1, 1)),
         ] {
             std::fs::write(&m.path, text).unwrap();
-            assert_eq!(left(m.read()), (Some(want.0), Some(want.1)));
+            assert_eq!(used(m.read()), (Some(want.0), Some(want.1)));
         }
     }
 
@@ -128,11 +128,11 @@ mod tests {
         m.read();
         // A newly opened session has no limit information until its first reply.
         std::fs::write(&m.path, r#"{"session_id":"new","cost":{"total_api_duration_ms":0}}"#).unwrap();
-        assert_eq!(left(m.read()), (Some(80), Some(95)));
+        assert_eq!(used(m.read()), (Some(20), Some(5)));
         // The limit information can also arrive later for the same reply.
         std::fs::write(&m.path, json("new", 0, 30.0, 6.0)).unwrap();
-        assert_eq!(left(m.read()), (Some(70), Some(94)));
+        assert_eq!(used(m.read()), (Some(30), Some(6)));
         std::fs::remove_file(&m.path).unwrap();
-        assert_eq!(left(m.read()), (Some(70), Some(94)));
+        assert_eq!(used(m.read()), (Some(30), Some(6)));
     }
 }

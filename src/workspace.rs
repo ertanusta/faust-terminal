@@ -1,11 +1,12 @@
 //! Tabs and the terminal grid in each tab.
+use crate::{sessions::Session, sprite::COLORS};
 use serde::Serialize;
 
 pub const MAX_PANES: usize = 6;
 const MAX_NAME: usize = 40;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct Tab { pub id: u32, pub panes: Vec<u32>, pub name: Option<String> }
+pub struct Tab { pub id: u32, pub panes: Vec<u32>, pub name: Option<String>, pub color: u8 }
 
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct Workspace { pub tabs: Vec<Tab>, pub active: u32, #[serde(skip)] last_id: u32 }
@@ -13,7 +14,9 @@ pub struct Workspace { pub tabs: Vec<Tab>, pub active: u32, #[serde(skip)] last_
 impl Workspace {
     pub fn new_tab(&mut self) -> u32 {
         let (tab, pane) = (self.next(), self.next());
-        self.tabs.push(Tab { id: tab, panes: vec![pane], name: None });
+        // The first color that the fewest tabs have.
+        let color = (0..COLORS as u8).min_by_key(|c| self.tabs.iter().filter(|t| t.color == *c).count()).unwrap_or(0);
+        self.tabs.push(Tab { id: tab, panes: vec![pane], name: None, color });
         self.active = tab;
         pane
     }
@@ -41,6 +44,21 @@ impl Workspace {
         let name: String = name.trim().chars().take(MAX_NAME).collect();
         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) {
             t.name = (!name.is_empty()).then_some(name);
+        }
+    }
+
+    /// Gives every session the name and color of its tab. An unnamed tab goes by its number, and
+    /// sessions in the same grid get their place in it.
+    pub fn label(&self, sessions: &mut [Session]) {
+        let panes: Vec<u32> = sessions.iter().map(|s| s.pane).collect();
+        for s in sessions {
+            let Some((i, tab)) = self.tabs.iter().enumerate().find(|(_, t)| t.panes.contains(&s.pane)) else { continue };
+            s.color = tab.color;
+            s.tab = tab.name.clone().unwrap_or_else(|| format!("Tab {}", i + 1));
+            if panes.iter().filter(|p| tab.panes.contains(p)).count() > 1 {
+                let place = tab.panes.iter().position(|p| *p == s.pane).unwrap_or(0) + 1;
+                s.tab += &format!(" ({place})");
+            }
         }
     }
 
@@ -101,6 +119,33 @@ mod tests {
         assert_eq!(w.tabs[0].name.as_ref().unwrap().chars().count(), 40);
         w.rename(tab, "   ");
         assert_eq!(w.tabs[0].name, None);
+    }
+
+    #[test]
+    fn tabs_get_different_colors_and_keep_them() {
+        let mut w = Workspace::default();
+        let panes: Vec<u32> = (0..COLORS).map(|_| w.new_tab()).collect();
+        let colors = |w: &Workspace| w.tabs.iter().map(|t| t.color).collect::<Vec<_>>();
+        assert_eq!(colors(&w), (0..COLORS as u8).collect::<Vec<_>>());
+        // The color of a closed tab goes to the next new one; the others keep theirs.
+        w.close(panes[2]);
+        w.new_tab();
+        assert_eq!(colors(&w), [0, 1, 3, 4, 5, 2]);
+        w.new_tab();
+        assert_eq!(w.tabs[6].color, 0);
+    }
+
+    #[test]
+    fn sessions_are_called_by_their_tab() {
+        let mut w = Workspace::default();
+        let (a, b) = (w.new_tab(), w.new_tab());
+        let c = w.split(w.active).unwrap();
+        w.rename(w.tabs[0].id, "api");
+        let mut list = [a, b, c].map(|pane| Session { pane, ..Default::default() });
+        w.label(&mut list);
+        assert_eq!(list.each_ref().map(|s| (s.tab.as_str(), s.color)), [("api", 0), ("Tab 2 (1)", 1), ("Tab 2 (2)", 1)]);
+        w.label(&mut list[..2]);
+        assert_eq!(list[1].tab, "Tab 2");
     }
 
     #[test]

@@ -184,8 +184,8 @@ fn outline(w: f64) -> CFRetained<CGMutablePath> {
 }
 
 fn label(alert: &Alert) -> Retained<NSAttributedString> {
-    let part = |text: &str, weight: f64, rgb: (f64, f64, f64)| {
-        let font = NSFont::systemFontOfSize_weight(12.5, weight);
+    let part = |text: &str, size: f64, weight: f64, rgb: (f64, f64, f64)| {
+        let font = NSFont::systemFontOfSize_weight(size, weight);
         let color = NSColor::colorWithSRGBRed_green_blue_alpha(rgb.0, rgb.1, rgb.2, 1.0);
         let keys: [&NSString; 2] = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName] };
         let attributes = NSDictionary::from_slices(&keys, &[font.as_ref() as &objc2::runtime::AnyObject, color.as_ref()]);
@@ -193,8 +193,9 @@ fn label(alert: &Alert) -> Retained<NSAttributedString> {
     };
     let out = NSMutableAttributedString::new();
     let (semibold, regular) = unsafe { (NSFontWeightSemibold, NSFontWeightRegular) };
-    out.appendAttributedString(&part(&format!("{} ", alert.who), semibold, (0.93, 0.94, 0.96)));
+    out.appendAttributedString(&part(&format!("{} ", alert.who), 12.5, semibold, (0.93, 0.94, 0.96)));
+    if !alert.dir.is_empty() { out.appendAttributedString(&part(&format!("{}  ", alert.dir), 10.5, regular, (0.55, 0.56, 0.62))) }
     let tint = if alert.waiting { (1.0, 0.48, 0.52) } else { (0.71, 0.72, 0.77) };
-    out.appendAttributedString(&part(alert.what, regular, tint));
+    out.appendAttributedString(&part(alert.what, 12.5, regular, tint));
     Retained::into_super(out)
 }

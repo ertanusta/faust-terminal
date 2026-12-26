@@ -34,7 +34,6 @@ Move the mouse to the notch, or press <kbd>⌥ Space</kbd>, and your terminals d
 | <kbd>⌘ J</kbd> | Agent page |
 | <kbd>⌘ B</kbd> | File tree |
 | <kbd>⌘ ↩</kbd> | Switch between full screen and a small window |
-| <kbd>⌘ P</kbd> | Pin: stay open when you click elsewhere |
 | <kbd>⌘ K</kbd> | Clear |
 | <kbd>⌘ +</kbd> <kbd>⌘ -</kbd> | Text size |
 | <kbd>⌘ ⌫</kbd> | Delete everything left of the cursor |
@@ -50,13 +49,13 @@ With Claude Code installed, type `# which process is using port 3000` and press 
 
 ![The agent page with a session waiting for approval](assets/images/agents.png)
 
-Press <kbd>⌘J</kbd>. Sessions that need an answer come first, then the working ones; finished ones wait in the strip at the bottom. The tiles are the real terminals, so you can answer right there. If a session is waiting, Faust opens on this page.
+Press <kbd>⌘J</kbd>. Sessions that need an answer come first, then the working ones; finished ones wait in the strip at the bottom. The tiles are the real terminals, so you can answer right there. Each session shows the name of its tab, then its directory; double-click a tab to name it. Every tab has its own color, and so does its character. If a session is waiting, Faust opens on this page.
 
 Sessions in other terminal apps are not shown.
 
 ## Notch alerts
 
-![A character hanging from the notch with the message "game needs approval"](assets/images/notch.png)
+![A character hanging from the notch with the message "Tab 1 game needs approval"](assets/images/notch.png)
 
 Mefisto drops out of the notch when a session asks for approval, has a question or finishes. Click it to open the agent page. You can turn the agent page and the alerts off separately in the settings (<kbd>⌘,</kbd>).
 
@@ -70,9 +69,9 @@ Requires macOS 12 or later, on Apple silicon or Intel.
 
 Faust has no Dock icon. Move the mouse to the notch to see it. On a Mac without a notch, use the middle of the screen's top edge.
 
-## Remaining usage
+## Usage
 
-The top right shows how much of your Claude account's 5-hour and weekly limits is left. It appears after the first reply in a session you start in Faust, and fades when it is more than 30 minutes old. Faust reads it from the status line of its own sessions and does not change `~/.claude/settings.json`. If you have your own `statusLine`, Faust leaves it alone and does not show this.
+The top right shows how much of your Claude account's 5-hour and weekly limits you have used. It appears after the first reply in a session you start in Faust, and fades when it is more than 30 minutes old. Faust reads it from the status line of its own sessions and does not change `~/.claude/settings.json`. If you have your own `statusLine`, Faust leaves it alone and does not show this.
 
 ## Configuration
 

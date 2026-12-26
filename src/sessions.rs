@@ -3,7 +3,6 @@
 //! Claude writes `~/.claude/sessions/<pid>.json` for every session. The official way,
 //! `claude agents --json`, gives the same information but starts a ~110 MB process on every call,
 //! so the files are read directly. If the format changes, missing fields are left empty.
-use crate::sprite::COLORS;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -17,6 +16,7 @@ struct Record {
     #[serde(default)]
     started_at: u64,
     name: Option<String>,
+    name_source: Option<String>,
     status: Option<String>,
     waiting_for: Option<String>,
     status_updated_at: Option<u64>,
@@ -25,10 +25,12 @@ struct Record {
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Session {
     pub id: String,
+    /// Topic of the session; empty if it has none.
     pub name: String,
     /// Name of the directory.
     pub project: String,
-    /// The character's color; the same directory always gets the same one.
+    /// Name of the tab, and its color for the character; filled in by `Workspace::label`.
+    pub tab: String,
     pub color: u8,
     pub cwd: String,
     /// working, background (the reply is done, a command is still running), waiting, idle
@@ -86,8 +88,10 @@ impl Tracker {
             };
             let folder = r.cwd.rsplit('/').next().unwrap_or("").to_string();
             found.push(Session {
-                name: r.name.filter(|n| !n.is_empty()).unwrap_or_else(|| folder.clone()),
+                // Without a topic, Claude makes up a name such as "terminal-65".
+                name: r.name.filter(|_| r.name_source.as_deref() != Some("derived")).unwrap_or_default(),
                 project: folder,
+                tab: String::new(),
                 color: 0,
                 status: status.into(),
                 waiting_for: r.waiting_for.filter(|_| status == "waiting"),
@@ -100,21 +104,7 @@ impl Tracker {
         }
         // Keep the order fixed so the rows do not move around.
         found.sort_by(|a, b| (a.started_at, &a.id).cmp(&(b.started_at, &b.id)));
-        paint(&mut found);
         found
-    }
-}
-
-/// The color comes from the directory name; if taken, the next free one is used to keep projects apart.
-fn paint(sessions: &mut [Session]) {
-    for i in 0..sessions.len() {
-        let (before, rest) = sessions.split_at_mut(i);
-        let s = &mut rest[0];
-        s.color = before.iter().find(|b| b.cwd == s.cwd).map(|b| b.color).unwrap_or_else(|| {
-            let hash = s.cwd.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
-            let wanted = |step| ((hash as usize + step) % COLORS) as u8;
-            (0..COLORS).map(wanted).find(|c| before.iter().all(|b| b.color != *c)).unwrap_or(wanted(0))
-        });
     }
 }
 
@@ -141,31 +131,16 @@ mod tests {
             ("sessions/2.json", r#"{"pid":2,"sessionId":"b","cwd":"/p/web","startedAt":2000,"status":"waiting","waitingFor":"permission prompt","statusUpdatedAt":2500}"#),
             ("sessions/1.json", r#"{"pid":1,"sessionId":"a","cwd":"/p/api","startedAt":1000,"name":"Fix login","status":"busy"}"#),
             ("sessions/3.json", r#"{"pid":3,"sessionId":"c","startedAt":3000,"status":"shell"}"#),
-            ("sessions/4.json", r#"{"pid":4,"sessionId":"d","startedAt":4000,"status":"idle"}"#),
+            ("sessions/4.json", r#"{"pid":4,"sessionId":"d","cwd":"/p/web","name":"web-65","nameSource":"derived","startedAt":4000,"status":"idle"}"#),
         ]);
         let s = t.scan(&[(40, 6), (41, 7)], alive);
         let got: Vec<_> = s.iter().map(|s| (s.id.as_str(), s.name.as_str(), s.status.as_str())).collect();
-        assert_eq!(got, [("a", "Fix login", "working"), ("b", "web", "waiting"), ("c", "", "background"), ("d", "", "idle")]);
+        assert_eq!(got, [("a", "Fix login", "working"), ("b", "", "waiting"), ("c", "", "background"), ("d", "", "idle")]);
         assert_eq!(s[1].waiting_for.as_deref(), Some("permission prompt"));
         assert_eq!((s[0].since, s[1].since), (1000, 2500));
         assert_eq!(s[0].pane, 41);
         // A session without a pane is outside Faust.
         assert_eq!(t.scan(&[(40, 6)], alive), []);
-    }
-
-    #[test]
-    fn projects_get_different_colors_and_keep_them() {
-        let list = |n: usize| -> Vec<Session> { (0..n).map(|i| Session { cwd: format!("/p/{i}"), ..Default::default() }).collect() };
-        let mut some = list(COLORS);
-        paint(&mut some);
-        let colors: std::collections::HashSet<_> = some.iter().map(|s| s.color).collect();
-        assert_eq!(colors.len(), COLORS);
-        // A session opened later does not change earlier colors; the same directory keeps its color.
-        let mut more = list(COLORS + 3);
-        more.push(more[1].clone());
-        paint(&mut more);
-        assert_eq!(some, more[..COLORS]);
-        assert_eq!(more[COLORS + 3].color, more[1].color);
     }
 
     #[test]

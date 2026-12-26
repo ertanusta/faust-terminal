@@ -1,5 +1,5 @@
 # Mefisto: the character's frames. Both ui/app.js and src/sprite.rs read this file.
-# color: body and shadow color; each project gets one. Red (R) appears only while the user is awaited.
+# color: body and shadow color; each tab gets one. Red (R) appears only while the user is awaited.
 # B body, D shadow, W white, K eye, S horn, z sleep letter, G/g gray, C coffee, R exclamation mark, . empty
 color 57c7b0 2f8a78
 color 93a0ff 5a66c4

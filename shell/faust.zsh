@@ -52,9 +52,9 @@ if (( ! $+functions[_zsh_autosuggest_start] )); then
   zle -N end-of-line _faust_forward
 fi
 
-# The remaining usage at the top right: Claude Code gives it only to the status line command.
+# The usage at the top right: Claude Code gives it only to the status line command.
 # The command is added here for this session only; ~/.claude/settings.json is not changed and nothing is printed.
-# If your settings already have a status line, it is left alone (the remaining usage is then not shown).
+# If your settings already have a status line, it is left alone (the usage is then not shown).
 _faust_status='{"statusLine":{"type":"command","command":"umask 077; d=$(cat); printf %s \"$d\" > \"$FAUST_USAGE\""}}'
 _faust_own_status() {
   local dir=$PWD config=${CLAUDE_CONFIG_DIR:-$HOME/.claude}

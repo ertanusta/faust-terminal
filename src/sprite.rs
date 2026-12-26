@@ -3,7 +3,7 @@
 pub const SHEET: &str = include_str!("../ui/mefisto.txt");
 pub const WIDTH: usize = 22;
 pub const HEIGHT: usize = 19;
-/// Number of colors in the file; each project gets one.
+/// Number of colors in the file; each tab gets one.
 pub const COLORS: usize = 6;
 
 /// RGBA pixels of a frame (premultiplied alpha). The exclamation mark is skipped: it would be behind the notch.

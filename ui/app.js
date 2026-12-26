@@ -10,7 +10,7 @@ const post = (m) => native && window.ipc.postMessage(m);
 
 const panes = new Map();           // id -> {term, fit, el, cwd}
 let ws, state = { tabs: [], active: 0 }, home = '/';
-let focused = 0, pinned = false, fontSize = +localStorage.getItem('faust-font') || 13;
+let focused = 0, fontSize = +localStorage.getItem('faust-font') || 13;
 const saved = JSON.parse(localStorage.getItem('faust-ui') || '{}');
 let listings = new Map(), expanded = new Set(saved.expanded), treeRoot = '';
 let wantFocusNew = false;
@@ -209,6 +209,7 @@ function drawTabs() {
     b.textContent = tabLabel(tab, i);
     b.title = `⌘${i + 1} · double-click to rename`;
     b.dataset.tab = tab.id;
+    b.style.setProperty('--tab', sheet?.colors[tab.color % sheet.colors.length][0] || 'transparent');
     b.className = tab.id === state.active && !agents ? 'on' : '';
     b.onclick = () => goToTab(tab.id);
     b.ondblclick = () => startRename(tab.id);
@@ -341,6 +342,9 @@ function statusText(s) {
   return /permission|approval/.test(why) ? 'Needs your approval' : /question|input/.test(why) ? 'Has a question for you' : 'Needs you';
 }
 
+// Sessions often share a directory, so the tab comes first and the directory is left out if it says the same.
+const dirOf = (s) => s.project === s.tab ? '' : s.project;
+
 function drawClaude() {
   const list = claude.sessions;
   const count = (s) => list.filter((x) => x.status === s).length;
@@ -393,13 +397,13 @@ function goToTab(id) {
 function addTile(s) {
   const p = panes.get(s.pane);
   if (!p || [...tiles.values()].some((t) => t.pane === s.pane)) return;
-  const t = { pane: s.pane, root: el('section', 'tile'), face: sprite(3), name: el('b'), title: el('span'), status: el('div', 't-status'), time: el('time') };
+  const t = { pane: s.pane, root: el('section', 'tile'), face: sprite(3), name: el('b'), dir: el('small'), title: el('span'), status: el('div', 't-status'), time: el('time') };
   const header = el('header'), words = el('div'), top = el('div', 't-top'), open = el('button', '', 'Go to tab');
   open.onclick = () => {
     const tab = state.tabs.find((x) => x.panes.includes(s.pane));
     if (tab) { focused = s.pane; goToTab(tab.id); }
   };
-  top.append(t.name, t.title);
+  top.append(t.name, t.dir, t.title);
   words.append(top, t.status);
   header.append(t.face, words, t.time, open);
   t.root.append(header, p.el);
@@ -428,8 +432,9 @@ function drawAgents() {
     const t = tiles.get(s.id);
     if (!t) continue;
     t.root.className = 'tile ' + s.status;
-    setText(t.name, s.project || s.name);
-    setText(t.title, s.name === s.project ? '' : s.name);
+    setText(t.name, s.tab);
+    setText(t.dir, dirOf(s));
+    setText(t.title, s.name);
     setText(t.status, statusText(s));
     setText(t.time, ago(s.since));
     pose(t.face, s);
@@ -439,7 +444,7 @@ function drawAgents() {
   if (n !== before) requestAnimationFrame(claimActive);
 
   const rest = list.filter((s) => !tiles.has(s.id));
-  const looks = rest.map((s) => [s.id, s.pane, s.project, s.color, s.status, ago(s.since)].join()).join(';');
+  const looks = rest.map((s) => [s.id, s.pane, s.tab, s.project, s.color, s.status, ago(s.since)].join()).join(';');
   if ($('#rest').dataset.looks !== looks) drawRest(rest);
   $('#rest').dataset.looks = looks;
   setText($('#calm'), n ? '' : list.length ? 'Nothing needs you. Pick a session below to open it.' : 'No Claude sessions in Faust yet. Run claude in a tab.');
@@ -447,7 +452,7 @@ function drawAgents() {
 function drawRest(rest) {
   $('#rest').replaceChildren(...rest.map((s) => {
     const b = el('button'), face = sprite(2), words = el('span');
-    words.append(el('b', '', s.project || s.name), `${statusText(s)} ${ago(s.since)}`);
+    words.append(el('b', '', s.tab), el('small', '', dirOf(s)), `${statusText(s)} ${ago(s.since)}`);
     b.title = s.name;
     b.append(face, words);
     b.onclick = () => { if (tiles.size >= MAX_TILES) dropTile([...tiles.keys()].at(-1)); addTile(s); drawAgents(); focus(s.pane); };
@@ -467,6 +472,7 @@ async function loadSheet() {
   lines.forEach((l, i) => { if (l.startsWith('frame ')) (frames[l.slice(6)] ??= []).push(lines.slice(i + 1, i + 20)); });
   sheet = { colors, frames };
   paintAll();
+  drawTabs();
 }
 function sprite(zoom) {
   const c = Object.assign(document.createElement('canvas'), { width: 22, height: 19 });
@@ -497,12 +503,12 @@ const paintAll = () => document.querySelectorAll('#agents canvas').forEach(paint
 function animate() {
   const on = agents && !document.hidden && (!native || document.body.classList.contains('open')) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (on === !!beating) return;
-  if (on) { if (!sheet) loadSheet(); beating = setInterval(() => { beat ^= 1; paintAll(); }, 420); }
+  if (on) { beating = setInterval(() => { beat ^= 1; paintAll(); }, 420); }
   else { clearInterval(beating); beating = 0; }
 }
 document.addEventListener('visibilitychange', animate);
 
-// The account's remaining usage. Once a window has reset its new value is unknown, so it is hidden.
+// The account's usage. Once a window has reset its new value is unknown, so it is hidden.
 function drawUsage() {
   const u = claude.usage || {}, now = Date.now(), box = $('#usage');
   const windows = [['5h', '5-hour limit', u.five_hour], ['Week', 'Weekly limit', u.seven_day]]
@@ -511,13 +517,13 @@ function drawUsage() {
   if (box.hidden) return;
   box.classList.toggle('old', now - u.at > 30 * 60000);
   box.replaceChildren(...windows.map(([short, , w]) => {
-    const item = el('span', w.left <= 15 ? 'low' : '', short + ' ');
-    item.append(el('b', '', w.left + '%'));
+    const item = el('span', w.used >= 85 ? 'low' : '', short + ' ');
+    item.append(el('b', '', w.used + '%'));
     return item;
-  }));
+  }), 'used');
   const when = (s) => new Date(s * 1000).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
   const age = ago(u.at);
-  box.title = ['Claude usage left', ...windows.map(([, name, w]) => `${name}: ${w.left}% left, resets ${when(w.resets_at)}`),
+  box.title = ['Claude usage', ...windows.map(([, name, w]) => `${name}: ${w.used}% used, resets ${when(w.resets_at)}`),
     age === 'now' ? 'Updated just now' : `Updated ${age} ago`].join('\n');
 }
 
@@ -553,11 +559,6 @@ function twice(key, message, action) {
 }
 const closePane = () => twice('w' + focused, 'Press ⌘W again to close', () => send({ t: 'close', id: focused }));
 
-function togglePin() {
-  pinned = !pinned;
-  $('#b-pin').classList.toggle('on', pinned);
-  post(pinned ? 'pin' : 'unpin');
-}
 function applyFull() {
   document.body.classList.toggle('full', full);
   $('#b-full').textContent = full ? 'Shrink' : 'Full screen';
@@ -592,7 +593,6 @@ $('#b-hidden').onclick = () => {
 };
 $('#b-tab').onclick = newTab;
 $('#b-split').onclick = split;
-$('#b-pin').onclick = togglePin;
 $('#b-full').onclick = toggleFull;
 $('#b-quit').onclick = () => twice('q', 'This closes every terminal. Press again.', () => post('quit'));
 
@@ -603,7 +603,7 @@ window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   const step = (d) => { const list = visiblePanes(); if (list.length) focus(list[(list.indexOf(focused) + d + list.length) % list.length]); };
   const actions = {
-    t: newTab, d: split, enter: toggleFull, escape: () => post('hide'), w: closePane, b: toggleTree, p: togglePin,
+    t: newTab, d: split, enter: toggleFull, escape: () => post('hide'), w: closePane, b: toggleTree,
     j: toggleAgents, ',': () => toggleSettings(),
     k: () => panes.get(focused)?.term.clear(),
     '[': () => step(-1), ']': () => step(1),
@@ -641,5 +641,6 @@ window.faust = {
 };
 
 connect();
+loadSheet();
 applyFull();
 post('ready');
