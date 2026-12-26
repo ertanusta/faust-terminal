@@ -18,6 +18,7 @@ Move the mouse to the notch, or press <kbd>⌥ ⇧ Space</kbd>, and your termina
 - **Your own zsh.** Your `.zshrc`, aliases and prompt work as they are.
 - **Agent page.** Every Claude Code session you run in Faust, live and side by side.
 - **Notch alerts.** When Faust is hidden and a session needs you, you hear about it at the notch.
+- **Themes.** Seven dark and one light, for the window and the terminals. Claude Code can [follow along](#themes).
 - **Small.** Written in Rust with the WebKit that comes with macOS. About 100 MB with one terminal open, WebKit's processes included.
 
 ## Shortcuts
@@ -63,7 +64,7 @@ Mefisto drops out of the notch when a session asks for approval, has a question 
 
 Pick one in the settings (<kbd>⌘S</kbd>): Black, Dusty Blue, Dusk, Mist, Iceberg, Harbor, Storm or the light Daylight. It changes the window and the terminal colors at once.
 
-Claude Code can follow along: type `/theme` in it once and pick **Faust**. From then on its colors change with Faust's, in open sessions too. Faust writes them to `~/.claude/themes/faust.json` when you pick a theme.
+Claude Code can follow along: pick a theme in Faust first, then type `/theme` in Claude Code once and choose **Faust**. From then on its colors change with Faust's, in open sessions too. Faust writes them to `~/.claude/themes/faust.json` when you pick a theme.
 
 ## Install
 
