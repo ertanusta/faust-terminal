@@ -1,0 +1,107 @@
+//! With a real zsh: the user's settings, the faded suggestion, the AI command.
+mod common;
+use faust::server::Shell;
+use common::*;
+use std::os::unix::fs::PermissionsExt;
+
+/// Starts zsh with a temporary HOME and a fake `claude`.
+async fn zsh() -> (tempfile::TempDir, Client, u64) {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    std::fs::write(h.join(".zshrc"), "PROMPT='ready> '\nalias hi='print alias-worked'\nHISTFILE=$HOME/.zsh_history\nHISTSIZE=100\n").unwrap();
+    std::fs::write(h.join(".zsh_history"), "echo hidden-command\n").unwrap();
+    let fake = h.join("claude");
+    std::fs::write(&fake, "#!/bin/sh\necho 'echo ai-$((20+3))'\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut shell = Shell::zsh(&h.join("cfg")).unwrap();
+    shell.env.push(("HOME".into(), h.display().to_string()));
+    shell.env.push(("FAUST_USER_ZDOTDIR".into(), h.display().to_string()));
+    shell.env.push(("FAUST_CLAUDE".into(), fake.display().to_string()));
+    let addr = start(shell, h).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    let id = c.new_tab().await;
+    c.see("ready> ").await;
+    (home, c, id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keeps_the_users_own_zshrc_and_reports_the_folder() {
+    let (home, mut c, id) = zsh().await;
+    c.input(id, "hi\r").await;
+    c.see("alias-worked\r\n").await;
+    let real = home.path().canonicalize().unwrap();
+    c.see("\x1b]7;file://").await;
+    assert!(c.screen.contains(real.file_name().unwrap().to_str().unwrap()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shows_history_ghost_text_and_right_arrow_accepts_it() {
+    let (_home, mut c, id) = zsh().await;
+    c.input(id, "echo hid").await;
+    c.see("den-command").await;
+    c.screen.clear();
+    c.input(id, "\x1b[C\r").await;
+    c.see("\r\nhidden-command\r\n").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hash_prompt_writes_a_command_but_does_not_run_it() {
+    let (_home, mut c, id) = zsh().await;
+    c.input(id, "# do something\r").await;
+    c.see("echo ai-$((20+3))").await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!c.screen.contains("ai-23"));
+    c.input(id, "\r").await;
+    c.see("ai-23").await;
+}
+
+/// A fake `claude` that applies the setting it gets: runs the status line command with sample JSON.
+const FAKE_CLAUDE: &str = r##"#!/bin/sh
+echo "args[$*]"
+[ "$1" = --settings ] || exit 0
+printf %s "$2" > "$HOME/given.json"
+printf '{"session_id":"a","rate_limits":{}}' | sh -c "$(plutil -extract statusLine.command raw -o - "$HOME/given.json")"
+"##;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_in_a_pane_saves_its_usage_unless_the_user_has_a_status_line() {
+    let (home, mut c, id) = zsh().await;
+    let h = home.path();
+    std::fs::create_dir_all(h.join("bin")).unwrap();
+    std::fs::write(h.join("bin/claude"), FAKE_CLAUDE).unwrap();
+    std::fs::set_permissions(h.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    c.input(id, "path=(~/bin $path)\r").await;
+
+    c.input(id, "claude 'fix the bug'; echo finished-$((1+1))\r").await;
+    c.see("finished-2").await;
+    assert!(c.screen.contains("args[--settings {"), "{:?}", c.screen);
+    assert!(c.screen.contains("} fix the bug]"));
+    assert_eq!(std::fs::read_to_string(h.join("claude-usage.json")).unwrap(), r#"{"session_id":"a","rate_limits":{}}"#);
+
+    // Subcommands, a custom --settings and output piped to another program are left alone.
+    for (command, args) in [("claude mcp list", "args[mcp list]"), ("claude -c --settings x.json", "args[-c --settings x.json]"), ("claude -c | cat", "args[-c]")] {
+        c.screen.clear();
+        c.input(id, &format!("{command}; echo end-$((2+2))\r")).await;
+        c.see("end-4").await;
+        assert!(c.screen.contains(args), "{command}: {:?}", c.screen);
+    }
+
+    // If the user has their own status line, it stays.
+    std::fs::create_dir_all(h.join(".claude")).unwrap();
+    std::fs::write(h.join(".claude/settings.json"), r#"{"statusLine":{"type":"command","command":"date"}}"#).unwrap();
+    c.screen.clear();
+    c.input(id, "claude -c; echo end-$((3+3))\r").await;
+    c.see("end-6").await;
+    assert!(c.screen.contains("args[-c]"), "{:?}", c.screen);
+}
+
+/// ⌘⌫ reaches the terminal as Ctrl+U; as on a Mac, it deletes only what is left of the cursor.
+#[tokio::test(flavor = "multi_thread")]
+async fn ctrl_u_deletes_only_what_is_left_of_the_cursor() {
+    let (_home, mut c, id) = zsh().await;
+    c.input(id, "echo removed; echo kept-$((4+4))").await;
+    c.input(id, &"\x1b[D".repeat("echo kept-$((4+4))".len())).await;
+    c.input(id, "\x15\r").await;
+    c.see("\r\nkept-8\r\n").await;
+    assert!(!c.screen.contains("\r\nremoved\r\n"));
+}

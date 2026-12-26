@@ -1,0 +1,645 @@
+'use strict';
+const $ = (s) => document.querySelector(s);
+const hash = new URLSearchParams(location.hash.slice(1));
+if (hash.get('t')) localStorage.setItem('faust-token', hash.get('t'));
+const token = localStorage.getItem('faust-token') || '';
+const native = !!window.ipc;
+history.replaceState(null, '', location.pathname);
+if (native) document.body.classList.add('native');
+const post = (m) => native && window.ipc.postMessage(m);
+
+const panes = new Map();           // id -> {term, fit, el, cwd}
+let ws, state = { tabs: [], active: 0 }, home = '/';
+let focused = 0, pinned = false, fontSize = +localStorage.getItem('faust-font') || 13;
+const saved = JSON.parse(localStorage.getItem('faust-ui') || '{}');
+let listings = new Map(), expanded = new Set(saved.expanded), treeRoot = '';
+let wantFocusNew = false;
+let wantName = false, renaming = 0;
+let showHidden = !!saved.showHidden;
+let full = saved.full !== false;
+let claude = { on: false, sessions: [] };
+let agents = false, quietUntil = 0;
+const tiles = new Map();           // session id -> its tile on the agent page
+focused = saved.focused || 0;
+if (saved.noTree) document.body.classList.add('no-tree');
+
+function remember() {
+  const noTree = document.body.classList.contains('no-tree');
+  localStorage.setItem('faust-ui', JSON.stringify({ focused, showHidden, noTree, full, expanded: [...expanded] }));
+}
+
+const send = (m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
+const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+// A file name can hold control characters such as a newline; typed raw, they would run as a command.
+const control = /[\x00-\x1f\x7f-\x9f]/g;
+const quote = (p) => {
+  if (/^[\w@%+=:,./-]+$/.test(p)) return p;
+  if (p.search(control) < 0) return "'" + p.replaceAll("'", "'\\''") + "'";
+  return "$'" + p.replace(/[\\']/g, '\\$&').replace(control, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) + "'";
+};
+const activeTab = () => state.tabs.find((t) => t.id === state.active);
+
+function note(text) {
+  $('#note').textContent = text;
+  clearTimeout(note.timer);
+  note.timer = setTimeout(() => ($('#note').textContent = ''), 3500);
+}
+
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => send({ t: 'auth', token });
+  ws.onclose = () => {
+    note('Connection lost, retrying…');
+    setTimeout(connect, 1200);
+  };
+  ws.onmessage = (e) => {
+    if (typeof e.data !== 'string') return output(e.data);
+    const m = JSON.parse(e.data);
+    if (m.t === 'state') onState(m);
+    else if (m.t === 'replay') replay(m);
+    else if (m.t === 'ls') onList(m);
+    else if (m.t === 'claude') { claude = m; drawClaude(); }
+    else if (m.t === 'error') { note(m.msg); drawSettings(); }
+  };
+}
+
+// Past output is drawn in order at the widths it was written at, then fitted to the window.
+// xterm's replies during this are not sent to the shell; new output waits until the end.
+function replay(m) {
+  const p = panes.get(m.id);
+  if (!p) return;
+  p.term.reset();
+  p.pending = [];
+  const next = (i) => {
+    const part = m.parts[i];
+    if (!part) {
+      const pending = p.pending;
+      p.pending = null;
+      if (p.el.clientWidth) p.fit.fit();
+      pending.forEach((d) => p.term.write(d));
+      claimSize(p);
+      return;
+    }
+    p.term.resize(part.cols, part.rows);
+    p.term.write(bytes(part.d), () => next(i + 1));
+  };
+  next(0);
+}
+
+// The first 4 bytes are the pane number, the rest is raw output.
+function output(frame) {
+  const p = panes.get(new DataView(frame).getUint32(0)), data = new Uint8Array(frame, 4);
+  if (!p) return;
+  if (p.pending) p.pending.push(data);
+  else p.term.write(data);
+}
+
+function onState(m) {
+  const first = 'home' in m;
+  if (first) home = m.home;
+  const before = new Set(panes.keys());
+  state = m;
+  const live = new Set(m.tabs.flatMap((t) => t.panes));
+  for (const [id, p] of panes) if (!live.has(id)) { p.term.dispose(); p.el.remove(); panes.delete(id); }
+  for (const [id, t] of tiles) if (!live.has(t.pane)) dropTile(id);
+
+  for (const tab of m.tabs) {
+    let grid = document.getElementById('grid-' + tab.id);
+    if (!grid) {
+      grid = Object.assign(document.createElement('div'), { id: 'grid-' + tab.id, className: 'grid' });
+      $('#grids').append(grid);
+    }
+    const n = tab.panes.length;
+    grid.dataset.n = n;
+    grid.style.gridTemplateColumns = `repeat(${[1, 1, 2, 3, 2, 3, 3][n]}, minmax(0,1fr))`;
+    grid.classList.toggle('on', tab.id === m.active);
+    for (const id of tab.panes) if (!panes.has(id)) createPane(id, grid);
+  }
+  for (const grid of [...$('#grids').children]) if (!m.tabs.some((t) => 'grid-' + t.id === grid.id)) grid.remove();
+
+  drawTabs();
+  drawSettings();
+
+  if (first && !m.tabs.length) { newTab(); wantName = false; return; }
+  const fresh = [...panes.keys()].filter((id) => !before.has(id));
+  const tab = activeTab();
+  requestAnimationFrame(() => {
+    fitActive();
+    if (wantFocusNew && fresh.length) {
+      focus(fresh.at(-1));
+      wantFocusNew = false;
+      if (wantName) { wantName = false; startRename(state.active); }
+    }
+    else if (tab && !agents && !renaming) focus(tab.panes.includes(focused) ? focused : tab.panes[0]);
+  });
+}
+
+function createPane(id, grid) {
+  const el = document.createElement('div');
+  el.className = 'pane';
+  const host = document.createElement('div');
+  host.className = 'term';
+  el.append(host);
+  grid.append(el);
+  const term = new Terminal({
+    fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace', fontSize, scrollback: 2000,
+    theme: { background: '#000000', foreground: '#d7d9e0', cursor: '#ffb454', brightBlack: '#6b6f7b', selectionBackground: '#3a4157' },
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(host);
+  const p = { id, term, fit, el, cwd: '' };
+  panes.set(id, p);
+  term.onData((d) => !p.pending && performance.now() > quietUntil && send({ t: 'in', id, d }));
+  // Drawing past output switches to old sizes; the running program is not told about them.
+  term.onResize(() => !p.pending && claimSize(p));
+  term.parser.registerOscHandler(7, (url) => {
+    p.cwd = url.replace(/^file:\/\/[^/]*/, '');
+    if (id === focused) showTree(p.cwd);
+    drawTabs();
+    return true;
+  });
+  el.addEventListener('mousedown', () => focus(id));
+  if (el.clientWidth) fit.fit();
+}
+
+function focus(id) {
+  const p = panes.get(id);
+  if (!p) return;
+  focused = id;
+  for (const other of panes.values()) other.el.classList.toggle('focus', other === p);
+  p.term.focus();
+  showTree(p.cwd || home);
+  drawTabs();
+  remember();
+}
+
+const visiblePanes = () => agents ? [...tiles.values()].map((t) => t.pane) : activeTab()?.panes || [];
+function fitActive() {
+  for (const id of visiblePanes()) {
+    const p = panes.get(id);
+    if (p && p.el.clientWidth) p.fit.fit();
+  }
+}
+// The terminal's size follows the visible pane.
+function claimSize(p) {
+  if (p.el.clientWidth) send({ t: 'resize', id: p.id, cols: p.term.cols, rows: p.term.rows });
+}
+function claimActive() {
+  fitActive();
+  for (const id of visiblePanes()) if (panes.has(id)) claimSize(panes.get(id));
+}
+document.addEventListener('visibilitychange', () => !document.hidden && !native && claimActive());
+const resized = new ResizeObserver(() => fitActive());
+resized.observe($('#grids'));
+resized.observe($('#tiles'));
+
+function tabLabel(tab, i) {
+  if (tab.name) return tab.name;
+  const id = tab.panes.includes(focused) ? focused : tab.panes[0];
+  const cwd = panes.get(id)?.cwd;
+  return cwd && cwd !== home ? cwd.split('/').pop() || '/' : `Tab ${i + 1}`;
+}
+
+function drawTabs() {
+  if (renaming) return; // keep the name being typed
+  $('#tabs').replaceChildren(...state.tabs.map((tab, i) => {
+    const b = document.createElement('button');
+    b.textContent = tabLabel(tab, i);
+    b.title = `⌘${i + 1} · double-click to rename`;
+    b.dataset.tab = tab.id;
+    b.className = tab.id === state.active && !agents ? 'on' : '';
+    b.onclick = () => goToTab(tab.id);
+    b.ondblclick = () => startRename(tab.id);
+    return b;
+  }));
+}
+
+// Puts a name box in place of the tab button. Enter or a click outside saves, Esc cancels.
+function startRename(id) {
+  const button = $(`#tabs [data-tab="${id}"]`);
+  const tab = state.tabs.find((t) => t.id === id);
+  if (!button || !tab) return;
+  renaming = id;
+  const input = Object.assign(document.createElement('input'), {
+    className: 'tab-name', value: tab.name || '', placeholder: 'Tab name', maxLength: 40, spellcheck: false,
+  });
+  const finish = (save) => {
+    if (renaming !== id) return;
+    renaming = 0;
+    if (save) {
+      tab.name = input.value.trim() || null;
+      send({ t: 'rename', tab: id, name: input.value });
+    }
+    drawTabs();
+  };
+  input.onkeydown = (e) => {
+    if (e.key !== 'Enter' && e.key !== 'Escape') return;
+    e.preventDefault();
+    finish(e.key === 'Enter');
+    panes.get(focused)?.term.focus();
+  };
+  input.onblur = () => finish(true);
+  button.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
+// ---- file tree ----
+const treeShown = () => !agents && !document.body.classList.contains('no-tree');
+const inTree = (dir) => dir === treeRoot || (expanded.has(dir) && dir.startsWith(treeRoot === '/' ? '/' : treeRoot + '/'));
+function showTree(path) {
+  if (!path) return;
+  const moved = path !== treeRoot;
+  treeRoot = path;
+  // Do not keep the listing of every visited directory in memory.
+  for (const dir of listings.keys()) if (!inTree(dir)) listings.delete(dir);
+  if (!treeShown()) return;
+  if (moved) drawTree();
+  // When the directory changes several times in a row, only the last one is read.
+  clearTimeout(showTree.timer);
+  showTree.timer = setTimeout(() => {
+    send({ t: 'ls', path: treeRoot });
+    for (const dir of expanded) if (dir !== treeRoot && inTree(dir)) send({ t: 'ls', path: dir });
+  }, 60);
+}
+// The listing is requested after every command; the tree is redrawn only if it changed.
+function onList(m) {
+  if (!inTree(m.path)) return;
+  const old = listings.get(m.path);
+  if (old && JSON.stringify(old) === JSON.stringify(m.entries)) return;
+  listings.set(m.path, m.entries);
+  drawTree();
+}
+
+function type(text) {
+  send({ t: 'in', id: focused, d: text });
+  panes.get(focused)?.term.focus();
+}
+
+let treeRows = [];
+function drawTree() {
+  if ($('#root-name').title !== treeRoot) {
+    $('#root-name').textContent = treeRoot.split('/').pop() || '/';
+    $('#root-name').title = treeRoot;
+  }
+  // The old one stays until the new directory's listing arrives.
+  if (!listings.has(treeRoot)) return;
+  treeRows = [];
+  const walk = (dir, depth) => {
+    for (const entry of listings.get(dir) || []) {
+      if (!showHidden && entry.name.startsWith('.')) continue;
+      const path = `${dir === '/' ? '' : dir}/${entry.name}`;
+      treeRows.push({ path, name: entry.name, dir: entry.dir, depth });
+      if (entry.dir && expanded.has(path)) walk(path, depth + 1);
+    }
+  };
+  walk(treeRoot, 0);
+  // Rows are reused instead of recreated: every redraw used to throw away hundreds of buttons.
+  const files = $('#files');
+  while (files.children.length > treeRows.length) files.lastChild.remove();
+  treeRows.forEach((r, i) => {
+    const b = files.children[i] || files.appendChild(document.createElement('button'));
+    const text = (r.dir ? (expanded.has(r.path) ? '▾ ' : '▸ ') : '  ') + r.name.replace(control, '\ufffd');
+    if (b.textContent === text && b.depth === r.depth) return;
+    b.depth = r.depth;
+    b.className = 'row ' + (r.dir ? 'dir' : 'file');
+    b.style.paddingLeft = 10 + r.depth * 13 + 'px';
+    b.textContent = text;
+    b.title = r.dir ? 'Click: open/close · Double-click: type cd' : 'Click: type the path in the terminal';
+  });
+}
+$('#files').onclick = (e) => {
+  const r = treeRows[[...$('#files').children].indexOf(e.target.closest('.row'))];
+  if (!r) return;
+  if (!r.dir) return type(quote(r.path) + ' ');
+  if (e.detail === 2) return type('cd ' + quote(r.path));
+  if (expanded.has(r.path)) expanded.delete(r.path);
+  else { expanded.add(r.path); send({ t: 'ls', path: r.path }); }
+  remember();
+  drawTree();
+};
+
+// ---- agent page ----
+const MAX_TILES = 6;
+const RANK = { waiting: 0, working: 1, background: 2, idle: 3 };
+const STATUS = { working: 'Working', background: 'Running a background task', idle: 'Done' };
+
+function ago(ms) {
+  const m = Math.max(0, Math.floor((Date.now() - ms) / 60000));
+  return m < 1 ? 'now' : m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd';
+}
+function el(tag, className, text) {
+  return Object.assign(document.createElement(tag), { className, textContent: text || '' });
+}
+const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+
+function statusText(s) {
+  if (s.status !== 'waiting') return STATUS[s.status];
+  const why = s.waiting_for || '';
+  return /permission|approval/.test(why) ? 'Needs your approval' : /question|input/.test(why) ? 'Has a question for you' : 'Needs you';
+}
+
+function drawClaude() {
+  const list = claude.sessions;
+  const count = (s) => list.filter((x) => x.status === s).length;
+  const waiting = count('waiting'), working = count('working'), background = count('background');
+  const badge = $('#b-claude');
+  badge.hidden = !claude.on;
+  badge.className = [waiting ? 'waiting' : working ? 'working' : '', agents ? 'on' : ''].join(' ').trim();
+  setText(badge, `Claude ${list.length}` + (waiting ? ` · ${waiting} waiting` : working ? ` · ${working} working` : background ? ` · ${background} background` : list.length ? ' · idle' : ''));
+  drawSettings();
+  drawUsage();
+  if (agents) claude.on ? drawAgents() : closeAgents();
+}
+
+// Waiting ones come first. Their places stay fixed while the page is open, so a tile never moves while you type.
+function openAgents() {
+  if (!claude.on) return;
+  for (const id of [...tiles.keys()]) dropTile(id);
+  agents = true;
+  // If the page opens while you are typing in a terminal, that Enter must not approve a command.
+  quietUntil = performance.now() + 500;
+  document.body.classList.add('agents');
+  drawClaude();
+  drawTabs();
+  const first = tiles.values().next().value;
+  if (first) focus(first.pane);
+  animate();
+}
+function closeAgents() {
+  if (!agents) return;
+  agents = false;
+  for (const id of [...tiles.keys()]) dropTile(id);
+  document.body.classList.remove('agents');
+  $('#rest').replaceChildren();
+  $('#rest').dataset.looks = '';
+  animate();
+  fitActive();
+  drawClaude();
+  const tab = activeTab();
+  if (tab) focus(tab.panes.includes(focused) ? focused : tab.panes[0]);
+}
+const toggleAgents = () => agents ? closeAgents() : openAgents();
+
+function goToTab(id) {
+  const same = id === state.active;
+  closeAgents();
+  if (!same) send({ t: 'activate', tab: id });
+}
+
+// The terminal itself is moved; no copy is opened.
+function addTile(s) {
+  const p = panes.get(s.pane);
+  if (!p || [...tiles.values()].some((t) => t.pane === s.pane)) return;
+  const t = { pane: s.pane, root: el('section', 'tile'), face: sprite(3), name: el('b'), title: el('span'), status: el('div', 't-status'), time: el('time') };
+  const header = el('header'), words = el('div'), top = el('div', 't-top'), open = el('button', '', 'Go to tab');
+  open.onclick = () => {
+    const tab = state.tabs.find((x) => x.panes.includes(s.pane));
+    if (tab) { focused = s.pane; goToTab(tab.id); }
+  };
+  top.append(t.name, t.title);
+  words.append(top, t.status);
+  header.append(t.face, words, t.time, open);
+  t.root.append(header, p.el);
+  tiles.set(s.id, t);
+  $('#tiles').append(t.root);
+}
+// Removes the tile and puts the terminal back in its tab.
+function dropTile(id) {
+  const t = tiles.get(id);
+  tiles.delete(id);
+  const tab = state.tabs.find((x) => x.panes.includes(t.pane)), grid = tab && document.getElementById('grid-' + tab.id);
+  if (grid && panes.has(t.pane)) {
+    const after = tab.panes.slice(tab.panes.indexOf(t.pane) + 1).map((x) => panes.get(x)?.el).find((x) => x?.parentNode === grid);
+    grid.insertBefore(panes.get(t.pane).el, after || null);
+  }
+  t.root.remove();
+}
+
+function drawAgents() {
+  const list = claude.sessions, before = tiles.size;
+  for (const [id, t] of tiles) if (!list.some((s) => s.id === id && s.pane === t.pane)) dropTile(id);
+  const wanted = list.filter((s) => s.status !== 'idle' && !tiles.has(s.id)).sort((a, b) => RANK[a.status] - RANK[b.status] || a.since - b.since);
+  for (const s of wanted) if (tiles.size < MAX_TILES) addTile(s);
+
+  for (const s of list) {
+    const t = tiles.get(s.id);
+    if (!t) continue;
+    t.root.className = 'tile ' + s.status;
+    setText(t.name, s.project || s.name);
+    setText(t.title, s.name === s.project ? '' : s.name);
+    setText(t.status, statusText(s));
+    setText(t.time, ago(s.since));
+    pose(t.face, s);
+  }
+  const n = tiles.size;
+  $('#tiles').style.gridTemplateColumns = `repeat(${[1, 1, 2, 3, 2, 3, 3][n]}, minmax(0,1fr))`;
+  if (n !== before) requestAnimationFrame(claimActive);
+
+  const rest = list.filter((s) => !tiles.has(s.id));
+  const looks = rest.map((s) => [s.id, s.pane, s.project, s.color, s.status, ago(s.since)].join()).join(';');
+  if ($('#rest').dataset.looks !== looks) drawRest(rest);
+  $('#rest').dataset.looks = looks;
+  setText($('#calm'), n ? '' : list.length ? 'Nothing needs you. Pick a session below to open it.' : 'No Claude sessions in Faust yet. Run claude in a tab.');
+}
+function drawRest(rest) {
+  $('#rest').replaceChildren(...rest.map((s) => {
+    const b = el('button'), face = sprite(2), words = el('span');
+    words.append(el('b', '', s.project || s.name), `${statusText(s)} ${ago(s.since)}`);
+    b.title = s.name;
+    b.append(face, words);
+    b.onclick = () => { if (tiles.size >= MAX_TILES) dropTile([...tiles.keys()].at(-1)); addTile(s); drawAgents(); focus(s.pane); };
+    pose(face, s);
+    return b;
+  }));
+}
+
+// ---- Mefisto ----
+// The frames are in ui/mefisto.txt; the bubble at the notch uses the same file.
+const INK = { W: '#ffffff', K: '#14161c', S: '#c9ccd6', z: '#c9ccd6', G: '#8b90a0', g: '#4b4f5c', C: '#7a4a2a', R: '#ff5c6a' };
+let sheet = null, beat = 0, beating = 0;
+async function loadSheet() {
+  const lines = (await (await fetch('/mefisto.txt')).text()).split('\n');
+  const colors = lines.filter((l) => l.startsWith('color ')).map((l) => l.split(' ').slice(1).map((c) => '#' + c));
+  const frames = {};
+  lines.forEach((l, i) => { if (l.startsWith('frame ')) (frames[l.slice(6)] ??= []).push(lines.slice(i + 1, i + 20)); });
+  sheet = { colors, frames };
+  paintAll();
+}
+function sprite(zoom) {
+  const c = Object.assign(document.createElement('canvas'), { width: 22, height: 19 });
+  c.style.width = 22 * zoom + 'px';
+  c.style.height = 19 * zoom + 'px';
+  return c;
+}
+function pose(c, s) {
+  const fresh = Date.now() - s.since < 10 * 60000;
+  const next = { waiting: 'waiting', working: 'working', background: 'working', idle: fresh ? 'done' : 'sleep' }[s.status];
+  if (c.dataset.pose === next && c.dataset.color === String(s.color)) return;
+  Object.assign(c.dataset, { pose: next, color: s.color });
+  paint(c);
+}
+function paint(c) {
+  if (!sheet || !c.dataset.pose) return;
+  const g = c.getContext('2d'), name = c.dataset.pose, [body, shade] = sheet.colors[c.dataset.color % sheet.colors.length];
+  g.clearRect(0, 0, 22, 19);
+  sheet.frames[name][beat % 2].forEach((row, y) => [...row].forEach((ch, x) => {
+    if (ch === '.') return;
+    g.globalAlpha = name === 'sleep' && ch !== 'z' ? .6 : 1;
+    g.fillStyle = ch === 'B' ? body : ch === 'D' ? shade : INK[ch];
+    g.fillRect(x, y, 1, 1);
+  }));
+}
+const paintAll = () => document.querySelectorAll('#agents canvas').forEach(paint);
+// The characters move only while the page is really visible.
+function animate() {
+  const on = agents && !document.hidden && (!native || document.body.classList.contains('open')) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (on === !!beating) return;
+  if (on) { if (!sheet) loadSheet(); beating = setInterval(() => { beat ^= 1; paintAll(); }, 420); }
+  else { clearInterval(beating); beating = 0; }
+}
+document.addEventListener('visibilitychange', animate);
+
+// The account's remaining usage. Once a window has reset its new value is unknown, so it is hidden.
+function drawUsage() {
+  const u = claude.usage || {}, now = Date.now(), box = $('#usage');
+  const windows = [['5h', '5-hour limit', u.five_hour], ['Week', 'Weekly limit', u.seven_day]]
+    .filter(([, , w]) => w && w.resets_at * 1000 > now);
+  box.hidden = !claude.on || !windows.length;
+  if (box.hidden) return;
+  box.classList.toggle('old', now - u.at > 30 * 60000);
+  box.replaceChildren(...windows.map(([short, , w]) => {
+    const item = el('span', w.left <= 15 ? 'low' : '', short + ' ');
+    item.append(el('b', '', w.left + '%'));
+    return item;
+  }));
+  const when = (s) => new Date(s * 1000).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  const age = ago(u.at);
+  box.title = ['Claude usage left', ...windows.map(([, name, w]) => `${name}: ${w.left}% left, resets ${when(w.resets_at)}`),
+    age === 'now' ? 'Updated just now' : `Updated ${age} ago`].join('\n');
+}
+
+// Elapsed times are refreshed only while the window is visible.
+setInterval(() => claude.on && !document.hidden && (!native || document.body.classList.contains('open')) && drawClaude(), 30000);
+
+// ---- settings ----
+function drawSettings() {
+  $('#s-claude').checked = claude.on;
+  $('#s-alerts').checked = !!claude.alerts;
+}
+function toggleSettings(open = $('#settings').hidden) {
+  $('#settings').hidden = !open;
+  $('#b-settings').classList.toggle('on', open);
+  if (!open) panes.get(focused)?.term.focus();
+}
+$('#b-settings').onclick = () => toggleSettings();
+$('#s-claude').onchange = (e) => send({ t: 'claude', on: e.target.checked });
+$('#s-alerts').onchange = (e) => send({ t: 'alerts', on: e.target.checked });
+$('#b-claude').onclick = toggleAgents;
+
+// ---- actions ----
+const size = () => { const t = panes.get(focused)?.term; return { cols: t?.cols || 100, rows: t?.rows || 30 }; };
+const newTab = () => { closeAgents(); wantFocusNew = wantName = true; send({ t: 'new_tab', ...size(), cwd: panes.get(focused)?.cwd || null }); };
+const split = () => { closeAgents(); wantFocusNew = true; wantName = false; send({ t: 'split', tab: state.active, ...size(), cwd: panes.get(focused)?.cwd || null }); };
+
+let armed = 0;
+function twice(key, message, action) {
+  if (armed === key) { armed = 0; return action(); }
+  armed = key;
+  note(message);
+  setTimeout(() => (armed = 0), 2000);
+}
+const closePane = () => twice('w' + focused, 'Press ⌘W again to close', () => send({ t: 'close', id: focused }));
+
+function togglePin() {
+  pinned = !pinned;
+  $('#b-pin').classList.toggle('on', pinned);
+  post(pinned ? 'pin' : 'unpin');
+}
+function applyFull() {
+  document.body.classList.toggle('full', full);
+  $('#b-full').textContent = full ? 'Shrink' : 'Full screen';
+  post(full ? 'full' : 'window');
+}
+function toggleFull() {
+  full = !full;
+  applyFull();
+  remember();
+}
+function toggleTree() {
+  if (agents) return;
+  document.body.classList.toggle('no-tree');
+  remember();
+  showTree(treeRoot);
+  requestAnimationFrame(fitActive);
+}
+function zoom(step) {
+  fontSize = Math.max(9, Math.min(24, fontSize + step));
+  localStorage.setItem('faust-font', fontSize);
+  for (const p of panes.values()) p.term.options.fontSize = fontSize;
+  fitActive();
+}
+
+$('#b-tree').onclick = toggleTree;
+$('#b-hidden').classList.toggle('on', showHidden);
+$('#b-hidden').onclick = () => {
+  showHidden = !showHidden;
+  $('#b-hidden').classList.toggle('on', showHidden);
+  remember();
+  drawTree();
+};
+$('#b-tab').onclick = newTab;
+$('#b-split').onclick = split;
+$('#b-pin').onclick = togglePin;
+$('#b-full').onclick = toggleFull;
+$('#b-quit').onclick = () => twice('q', 'This closes every terminal. Press again.', () => post('quit'));
+
+window.addEventListener('keydown', (e) => {
+  post('engaged');
+  if (e.key === 'Escape' && !e.metaKey && !$('#settings').hidden) { e.preventDefault(); e.stopPropagation(); return toggleSettings(false); }
+  if (!e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  const step = (d) => { const list = visiblePanes(); if (list.length) focus(list[(list.indexOf(focused) + d + list.length) % list.length]); };
+  const actions = {
+    t: newTab, d: split, enter: toggleFull, escape: () => post('hide'), w: closePane, b: toggleTree, p: togglePin,
+    j: toggleAgents, ',': () => toggleSettings(),
+    k: () => panes.get(focused)?.term.clear(),
+    '[': () => step(-1), ']': () => step(1),
+    '+': () => zoom(1), '=': () => zoom(1), '-': () => zoom(-1),
+  };
+  let action = actions[k];
+  // xterm does not handle ⌘⌫. Text fields such as the name box keep the browser's own deletion.
+  if (k === 'backspace' && e.target.matches?.('.xterm-helper-textarea')) action = () => send({ t: 'in', id: focused, d: '\x15' });
+  if (/^[1-9]$/.test(k)) action = () => state.tabs[k - 1] && goToTab(state.tabs[k - 1].id);
+  if (!action) return;
+  e.preventDefault();
+  e.stopPropagation();
+  action();
+}, true);
+window.addEventListener('mousedown', (e) => {
+  post('engaged');
+  if (!$('#settings').hidden && !e.target.closest('#settings, #b-settings')) toggleSettings(false);
+}, true);
+
+// The native window calls these.
+window.faust = {
+  // `toAgents`: the bubble at the notch was clicked.
+  open(notchWidth, barHeight, toAgents) {
+    document.documentElement.style.setProperty('--notch-w', notchWidth + 'px');
+    document.documentElement.style.setProperty('--bar-h', barHeight + 'px');
+    requestAnimationFrame(() => {
+      document.body.classList.add('open');
+      if (claude.on && (toAgents || agents || claude.sessions.some((s) => s.status === 'waiting'))) return openAgents();
+      claimActive();
+      drawClaude();
+      if (!renaming) focus(focused);
+    });
+  },
+  close() { document.body.classList.remove('open'); animate(); },
+};
+
+connect();
+applyFull();
+post('ready');

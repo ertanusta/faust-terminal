@@ -1,0 +1,5 @@
+/target
+/dist
+/.deps
+.DS_Store
+/docs

@@ -1,0 +1,160 @@
+mod common;
+use faust::server::Shell;
+use common::*;
+use serde_json::json;
+
+fn sh() -> Shell { Shell { program: "/bin/sh".into(), args: vec![], env: vec![] } }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wrong_token_gets_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, "wrong").await;
+    assert_eq!(c.next().await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn terminal_runs_commands_and_replays_to_a_second_viewer() {
+    let dir = tempfile::tempdir().unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut a = Client::connect(addr, TOKEN).await;
+    let id = a.new_tab().await;
+    a.input(id, "echo hello-$((40+2))\n").await;
+    a.see("hello-42").await;
+
+    let mut b = Client::connect(addr, TOKEN).await;
+    b.see("hello-42").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn exiting_the_shell_removes_its_pane() {
+    let dir = tempfile::tempdir().unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    let id = c.new_tab().await;
+    c.input(id, "exit\n").await;
+    loop {
+        if c.until("state").await["tabs"].as_array().unwrap().is_empty() { break; }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_folders_for_the_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("note.txt"), "").unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    c.send(json!({"t":"ls","path":dir.path()})).await;
+    assert_eq!(c.until("ls").await["entries"], json!([{"name":"note.txt","dir":false}]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replay_keeps_the_width_each_piece_of_output_was_written_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut a = Client::connect(addr, TOKEN).await;
+    let id = a.new_tab().await;
+    a.input(id, "echo wide-$((1+1))\n").await;
+    a.see("wide-2").await;
+    a.send(json!({"t":"resize","id":id,"cols":40,"rows":17})).await;
+    a.input(id, "echo narrow-$((2+2))\n").await;
+    a.see("narrow-4").await;
+
+    let mut b = Client::connect(addr, TOKEN).await;
+    let replay = b.until("replay").await;
+    let widths: Vec<_> = replay["parts"].as_array().expect("parts").iter().map(|p| p["cols"].as_u64().unwrap()).collect();
+    assert_eq!(widths, [120, 40]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_sessions_appear_in_their_pane_and_can_be_turned_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = dir.path().join(".claude/sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    assert_eq!(c.until("claude").await["on"], false);
+    let pane = c.new_tab().await;
+
+    // The pane's own shell stands in for a Claude session running in it.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+    c.input(pane, &format!(
+        "echo '{{\"pid\":'$$',\"sessionId\":\"s1\",\"name\":\"Fix login\",\"status\":\"busy\",\"startedAt\":{now}}}' > {}/1.json; echo written-$((1+1))\n",
+        sessions.display(),
+    )).await;
+    c.see("written-2").await;
+    c.send(json!({"t":"claude","on":true})).await;
+    let s = loop {
+        let m = c.until("claude").await;
+        if let Some(s) = m["sessions"].get(0) { break s.clone(); }
+    };
+    assert_eq!((&s["name"], &s["status"], &s["pane"]), (&json!("Fix login"), &json!("working"), &json!(pane)));
+    let saved = || std::fs::read_to_string(dir.path().join("config.toml")).unwrap();
+    assert!(saved().contains("claude_sessions = true"));
+
+    c.send(json!({"t":"claude","on":false})).await;
+    let off = c.until("claude").await;
+    assert_eq!((&off["on"], &off["sessions"]), (&json!(false), &json!([])));
+    c.send(json!({"t":"ls","path":dir.path()})).await;
+    c.until("ls").await;
+    assert!(saved().contains("claude_sessions = false"));
+
+    // Alerts do not depend on the page: with the page off, sessions are not sent to it.
+    c.send(json!({"t":"alerts","on":true})).await;
+    let only_alerts = c.until("claude").await;
+    assert_eq!((&only_alerts["on"], &only_alerts["alerts"], &only_alerts["sessions"]), (&json!(false), &json!(true), &json!([])));
+    c.send(json!({"t":"ls","path":dir.path()})).await;
+    c.until("ls").await;
+    assert!(saved().contains("notch_alerts = true"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remaining_usage_reaches_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    let pane = c.new_tab().await;
+    // The shell learns where the file is from FAUST_USAGE.
+    c.input(pane, "echo '{\"session_id\":\"a\",\"rate_limits\":{\"seven_day\":{\"used_percentage\":25,\"resets_at\":99}}}' > \"$FAUST_USAGE\"; echo written-$((1+1))\n").await;
+    c.see("written-2").await;
+    c.send(json!({"t":"claude","on":true})).await;
+    let usage = loop {
+        let m = c.until("claude").await;
+        if m["usage"]["at"].as_u64().unwrap() > 0 { break m["usage"].clone(); }
+    };
+    assert_eq!((&usage["seven_day"], &usage["five_hour"]), (&json!({"left":75,"resets_at":99}), &json!(null)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn heavy_output_arrives_whole_and_in_few_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    let id = c.new_tab().await;
+    c.input(id, "seq 1 60000 | tr '\\n' ' '; echo; echo finished-$((1+1))\n").await;
+    c.see("finished-2").await;
+    // The command line echoed by the shell also contains "1 60000"; the real output starts after it.
+    let output = &c.screen[c.screen.find("1 2 3 ").expect("output")..];
+    let numbers: Vec<u32> = output.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+    let wrong = numbers.iter().zip(1..).find(|(got, want)| **got != *want);
+    assert_eq!((numbers.len(), wrong), (60000, None));
+    // 350 KB of output arrives in 1 KB reads; sent one by one it would be more than 340 messages.
+    assert!(c.frames < 150, "{} messages", c.frames);
+}
+
+/// Messages must not pile up when several sessions write at the same time.
+#[tokio::test(flavor = "multi_thread")]
+async fn terminals_writing_at_once_do_not_hold_each_other_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    let mut ids = Vec::new();
+    for _ in 0..4 { ids.push(c.new_tab().await) }
+    let started = std::time::Instant::now();
+    for id in &ids {
+        c.input(*id, "i=0; while [ $i -lt 1500 ]; do printf .; i=$((i+1)); done; echo end-$((1+1))\n").await;
+    }
+    while c.screen.matches("end-2").count() < 4 { c.next().await.unwrap(); }
+    let took = started.elapsed();
+    assert!(took.as_millis() < 2500, "{took:?}, {} messages", c.frames);
+}

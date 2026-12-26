@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Faust</title>
+<link rel="stylesheet" href="/xterm.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="panel">
+  <header>
+    <div class="side left">
+      <button id="b-claude" title="Agent page (⌘J)" hidden></button>
+      <button id="b-tree" title="File tree (⌘B)">☰</button>
+      <nav id="tabs"></nav>
+      <button id="b-tab" title="New tab (⌘T)">＋</button>
+    </div>
+    <div id="notch-gap"></div>
+    <div class="side right">
+      <span id="note"></span>
+      <span id="usage" hidden></span>
+      <button id="b-split" title="Add a terminal to the grid (⌘D)">⊞ Split</button>
+      <button id="b-pin" class="native" title="Keep open (⌘P)">Pin</button>
+      <button id="b-full" class="native" title="Full screen / small window (⌘↩)">Shrink</button>
+      <button id="b-settings" title="Settings (⌘,)">⚙</button>
+      <button id="b-quit" class="native" title="Quit Faust">⏻</button>
+    </div>
+  </header>
+  <main>
+    <aside id="side">
+      <section id="tree"><div id="tree-head"><span id="root-name"></span><button id="b-hidden" title="Show hidden files">.*</button></div><div id="files"></div></section>
+    </aside>
+    <div id="grids"></div>
+    <div id="agents"><div id="tiles"></div><p id="calm"></p><div id="rest"></div></div>
+  </main>
+  <div id="settings" role="dialog" aria-label="Settings" hidden>
+    <label><span><b>Agent page</b><small>See the Claude Code sessions running in Faust side by side (⌘J).</small></span><input id="s-claude" type="checkbox" role="switch"></label>
+    <label><span><b>Notch alerts</b><small>When Faust is hidden, show at the notch that a session needs you or is done.</small></span><input id="s-alerts" type="checkbox" role="switch"></label>
+  </div>
+</div>
+<script src="/xterm.js"></script>
+<script src="/addon-fit.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

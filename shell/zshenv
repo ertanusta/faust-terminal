@@ -1,0 +1,13 @@
+# Faust: goes back to your own zsh settings, then loads its additions.
+FAUST_DIR=$ZDOTDIR
+if [[ -n $FAUST_USER_ZDOTDIR ]]; then export ZDOTDIR=$FAUST_USER_ZDOTDIR; else unset ZDOTDIR; fi
+unset FAUST_USER_ZDOTDIR
+[[ -f ${ZDOTDIR:-$HOME}/.zshenv ]] && source ${ZDOTDIR:-$HOME}/.zshenv
+if [[ -o interactive ]]; then
+  # Runs right before the first prompt, after .zshrc has finished.
+  _faust_boot() {
+    precmd_functions=(${precmd_functions:#_faust_boot})
+    source $FAUST_DIR/faust.zsh
+  }
+  precmd_functions+=(_faust_boot)
+fi

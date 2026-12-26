@@ -1,0 +1,77 @@
+:root { --bg:#000; --surface:#0e0f13; --line:#23252d; --text:#d7d9e0; --dim:#7b7f8c; --accent:#ffb454; --alert:#ff7a85; --notch-w:0px; --bar-h:38px; }
+* { box-sizing:border-box; margin:0; padding:0; }
+html, body { height:100%; background:transparent; color:var(--text); font:12px -apple-system, system-ui, sans-serif; overflow:hidden; -webkit-user-select:none; user-select:none; }
+#panel { position:relative; height:100%; display:flex; flex-direction:column; background:var(--bg); border:1px solid var(--line); border-top:0; border-radius:0 0 18px 18px; overflow:hidden; }
+/* The opening animation is in src/reveal.rs, not here; doing it in CSS costs ~60 MB more. */
+body.native.full #panel { border:0; }
+body.native.full #panel { border-radius:0; }
+body:not(.native) .native { display:none; }
+header { display:flex; align-items:center; height:var(--bar-h); flex:none; }
+.side { flex:1; min-width:0; display:flex; align-items:center; gap:4px; padding:0 10px; }
+.right { justify-content:flex-end; }
+#notch-gap { flex:none; width:var(--notch-w); }
+button { background:none; border:0; color:var(--dim); font:inherit; padding:4px 9px; border-radius:7px; cursor:pointer; white-space:nowrap; }
+button:hover { background:var(--surface); color:var(--text); }
+button:focus-visible { outline:2px solid var(--accent); }
+button.on { color:var(--accent); }
+#tabs { display:flex; gap:2px; min-width:0; overflow:auto; scrollbar-width:none; }
+#tabs button.on { background:var(--surface); color:var(--text); box-shadow:inset 0 -2px var(--accent); }
+.tab-name { width:140px; background:var(--surface); color:var(--text); font:inherit; border:0; border-radius:7px; padding:4px 9px; outline:1px solid var(--accent); }
+#note { color:var(--accent); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#usage { flex:none; display:flex; gap:8px; padding:0 6px; color:var(--dim); white-space:nowrap; font-variant-numeric:tabular-nums; cursor:default; }
+#usage b { color:var(--text); font-weight:500; }
+#usage .low b { color:var(--alert); }
+#usage.old { opacity:.55; }
+[hidden] { display:none !important; }
+#settings { position:absolute; top:calc(var(--bar-h) + 6px); right:10px; z-index:20; width:340px; max-width:calc(100% - 20px); background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:6px 14px; box-shadow:0 12px 32px #000a; }
+#settings label { display:flex; align-items:center; gap:16px; padding:10px 0; cursor:pointer; }
+#settings label + label { border-top:1px solid var(--line); }
+#settings label span { flex:1; }
+#settings b { display:block; font-weight:600; }
+#settings small { display:block; color:var(--dim); font-size:11px; line-height:1.4; margin-top:2px; }
+[role=switch] { -webkit-appearance:none; appearance:none; flex:none; width:34px; height:20px; border-radius:10px; background:#3a3d48; position:relative; cursor:pointer; }
+[role=switch]::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; }
+[role=switch]:checked { background:var(--accent); }
+[role=switch]:checked::after { left:16px; }
+[role=switch]:focus-visible { outline:2px solid var(--text); outline-offset:2px; }
+main { flex:1; min-height:0; display:flex; border-top:1px solid var(--line); }
+#side { width:230px; flex:none; display:flex; flex-direction:column; border-right:1px solid var(--line); min-height:0; }
+#tree { flex:1; display:flex; flex-direction:column; min-height:0; }
+body.no-tree #side, body.agents #side, body.agents #grids, body:not(.agents) #agents { display:none; }
+#b-claude.working { color:var(--accent); }
+#b-claude.waiting { background:var(--alert); color:#1a0508; font-weight:600; }
+#agents { flex:1; min-width:0; display:flex; flex-direction:column; }
+#tiles { flex:1; min-height:0; display:grid; gap:1px; grid-auto-rows:minmax(0,1fr); background:var(--line); }
+#tiles:empty { display:none; }
+#calm { flex:1; display:grid; place-items:center; color:var(--dim); font-size:13px; }
+#calm:empty { display:none; }
+.tile { min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--bg); }
+.tile header { height:auto; flex:none; display:flex; align-items:flex-end; gap:10px; padding:6px 12px 0; border-bottom:1px solid var(--line); }
+.tile header > div { flex:1; min-width:0; padding-bottom:8px; }
+.tile header b { font-size:13px; font-weight:600; }
+.t-top, .t-status { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.t-top span { color:var(--dim); margin-left:7px; }
+.t-status { margin-top:1px; color:var(--dim); }
+.tile header time, .tile header button { padding-bottom:8px; color:var(--dim); }
+.tile .pane { flex:1; }
+.tile:focus-within header { border-bottom-color:var(--text); }
+.tile.waiting header { border-bottom-color:var(--alert); box-shadow:0 1px var(--alert); }
+.waiting .t-status { color:var(--alert); }
+.working .t-status, .background .t-status { color:var(--accent); }
+canvas { flex:none; display:block; image-rendering:pixelated; }
+#rest { flex:none; display:flex; gap:4px; padding:4px 8px; overflow:auto; scrollbar-width:none; border-top:1px solid var(--line); }
+#rest:empty { display:none; }
+#rest button { flex:none; display:flex; align-items:center; gap:8px; padding:2px 12px 2px 4px; }
+#rest b { color:var(--text); font-weight:500; margin-right:5px; }
+#tree-head { display:flex; align-items:center; padding:4px 6px 4px 12px; color:var(--dim); }
+#root-name { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#files { overflow:auto; flex:1; padding-bottom:12px; }
+.row { display:block; width:100%; text-align:left; border-radius:0; padding:2px 8px; overflow:hidden; text-overflow:ellipsis; color:var(--text); }
+.row.file { color:#aeb2bd; }
+#grids { flex:1; min-width:0; position:relative; }
+.grid { position:absolute; inset:0; display:none; gap:1px; background:var(--line); grid-auto-rows:minmax(0,1fr); }
+.grid.on { display:grid; }
+.pane { position:relative; background:var(--bg); padding:6px 4px 4px 8px; min-width:0; min-height:0; overflow:hidden; }
+.pane .term { width:100%; height:100%; }
+.grid:not([data-n="1"]) .pane.focus { box-shadow:inset 0 2px var(--accent); }
+.xterm .xterm-viewport { background:var(--bg) !important; }
