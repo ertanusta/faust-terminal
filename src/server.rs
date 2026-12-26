@@ -134,6 +134,8 @@ enum Command {
     Ls { path: PathBuf },
     Claude { on: bool },
     Alerts { on: bool },
+    /// The page's colors as a Claude Code theme.
+    Theme { theme: Value },
     /// The terminals visible on the page; output of the others is held back for a while.
     Show { ids: Vec<u32> },
 }
@@ -314,6 +316,19 @@ impl Hub {
         Ok(())
     }
 
+    /// Claude Code watches this folder: sessions using the "Faust" theme change color at once.
+    fn write_claude_theme(&self, theme: &Value) -> anyhow::Result<()> {
+        if !self.config.claude_dir.is_dir() { return Ok(()) }
+        let file = self.config.claude_dir.join("themes/faust.json");
+        let text = serde_json::to_string_pretty(theme)? + "\n";
+        if std::fs::read_to_string(&file).is_ok_and(|old| old == text) { return Ok(()) }
+        std::fs::create_dir_all(file.with_file_name(""))?;
+        // Renamed into place, so Claude Code never reads half a file.
+        let part = file.with_extension("part");
+        std::fs::write(&part, text)?;
+        Ok(std::fs::rename(part, file)?)
+    }
+
     async fn run(self: &Arc<Self>, command: Command) -> anyhow::Result<Option<Value>> {
         match command {
             Command::NewTab { cols, rows, cwd } => self.open(None, cols, rows, cwd)?,
@@ -356,6 +371,7 @@ impl Hub {
                 self.watch_claude(agents, on);
                 config::set_bool(&self.config.settings, "notch_alerts", on).context("Could not save the setting")?;
             }
+            Command::Theme { theme } => self.write_claude_theme(&theme).context("Could not write the Claude Code theme")?,
         }
         Ok(None)
     }

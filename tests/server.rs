@@ -109,6 +109,33 @@ async fn claude_sessions_appear_in_their_pane_and_can_be_turned_off() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_theme_is_written_for_claude_code_only_where_it_is_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(".claude/themes/faust.json");
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    let theme = |color: &str| json!({"name":"Faust","base":"dark","overrides":{"claude":color}});
+    let mut pick = async |color: &str| {
+        c.send(json!({"t":"theme","theme":theme(color)})).await;
+        c.send(json!({"t":"ls","path":dir.path()})).await;
+        c.until("ls").await;
+    };
+    pick("#111111").await;
+    assert!(!dir.path().join(".claude").exists());
+
+    std::fs::create_dir(dir.path().join(".claude")).unwrap();
+    for color in ["#111111", "#222222"] {
+        pick(color).await;
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(&file).unwrap()).unwrap(), theme(color));
+    }
+    // Unchanged colors are not written again; Claude Code would reload for nothing.
+    let written = || std::fs::metadata(&file).unwrap().modified().unwrap();
+    let before = written();
+    pick("#222222").await;
+    assert_eq!(written(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn usage_reaches_the_page() {
     let dir = tempfile::tempdir().unwrap();
     let addr = start(sh(), dir.path()).await;

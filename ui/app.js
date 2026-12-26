@@ -40,6 +40,29 @@ function termTheme() {
   });
   return base;
 }
+// The same colors for Claude Code. The server writes them to ~/.claude/themes/faust.json.
+function claudeTheme() {
+  const t = THEMES[theme], out = { name: 'Faust', base: t.light ? 'light' : 'dark', overrides: {} };
+  if (!t.ansi) return out;
+  const [red, green, yellow, blue, magenta, cyan] = t.ansi;
+  const rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  const mix = (a, b, part) => '#' + rgb(a).map((v, i) => Math.round(v + (rgb(b)[i] - v) * part).toString(16).padStart(2, '0')).join('');
+  const lift = (c) => mix(c, t.text, .4), tint = (c, part) => mix(t.bg, c, part);
+  out.overrides = {
+    claude: blue, claudeShimmer: lift(blue), text: t.text, inverseText: t.bg, inactive: t.dim, inactiveShimmer: t.soft, subtle: tint(t.dim, .65),
+    suggestion: blue, permission: blue, permissionShimmer: lift(blue), remember: magenta, ide: blue,
+    success: green, error: red, warning: yellow, warningShimmer: lift(yellow), merged: magenta,
+    promptBorder: tint(t.dim, .7), promptBorderShimmer: t.dim, planMode: cyan, autoAccept: magenta, bashBorder: yellow, fastMode: yellow, fastModeShimmer: lift(yellow),
+    diffAdded: tint(green, .2), diffAddedDimmed: tint(green, .1), diffAddedWord: tint(green, .36),
+    diffRemoved: tint(red, .2), diffRemovedDimmed: tint(red, .1), diffRemovedWord: tint(red, .36),
+    userMessageBackground: t.surface, userMessageBackgroundHover: t.line, bashMessageBackgroundColor: t.surface, memoryBackgroundColor: t.surface, selectionBg: t.select,
+    rate_limit_fill: blue, rate_limit_empty: t.line, briefLabelYou: blue, briefLabelClaude: cyan,
+  };
+  const agents = { red, blue, green, yellow, purple: magenta, cyan, orange: mix(red, yellow, .5), pink: mix(red, magenta, .4) };
+  for (const [name, color] of Object.entries(agents)) out.overrides[name + '_FOR_SUBAGENTS_ONLY'] = color;
+  return out;
+}
+const sendTheme = () => send({ t: 'theme', theme: claudeTheme() });
 function applyTheme(next = theme) {
   theme = next;
   const t = THEMES[theme], css = document.documentElement.style;
@@ -88,7 +111,10 @@ function note(text) {
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws`);
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => send({ t: 'auth', token });
+  ws.onopen = () => {
+    send({ t: 'auth', token });
+    if (localStorage.getItem('faust-theme')) sendTheme();
+  };
   ws.onclose = () => {
     note('Connection lost, retrying…');
     setTimeout(connect, 1200);
@@ -605,7 +631,7 @@ function drawSettings() {
 $('#themes').append(...Object.entries(THEMES).map(([id, t]) => {
   const label = el('label'), radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'theme', value: id, checked: id === theme });
   label.style.cssText = `background:${t.bg};color:${t.text};--dot:${t.accent}`;
-  radio.onchange = () => { applyTheme(id); localStorage.setItem('faust-theme', id); };
+  radio.onchange = () => { applyTheme(id); localStorage.setItem('faust-theme', id); sendTheme(); };
   label.append(radio, t.name);
   return label;
 }));

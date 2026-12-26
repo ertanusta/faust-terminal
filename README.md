@@ -63,6 +63,8 @@ Mefisto drops out of the notch when a session asks for approval, has a question 
 
 Pick one in the settings (<kbd>⌘S</kbd>): Black, Dusty Blue, Dusk, Mist, Iceberg, Harbor, Storm or the light Daylight. It changes the window and the terminal colors at once.
 
+Claude Code can follow along: type `/theme` in it once and pick **Faust**. From then on its colors change with Faust's, in open sessions too. Faust writes them to `~/.claude/themes/faust.json` when you pick a theme.
+
 ## Install
 
 Requires macOS 12 or later, on Apple silicon or Intel.
