@@ -1,5 +1,5 @@
 //! The server that keeps the terminals alive; the window connects to it.
-use crate::{auth, config, files, sessions::{self, Session, Tracker}, usage::{Meter, Usage}, workspace::Workspace};
+use crate::{auth, config, files, hold::{add, Frame, Hold}, sessions::{self, Session, Tracker}, usage::{Meter, Usage}, workspace::Workspace};
 use anyhow::{anyhow, Context};
 use axum::{
     extract::{ws::{Message, WebSocket, WebSocketUpgrade}, State},
@@ -134,6 +134,8 @@ enum Command {
     Ls { path: PathBuf },
     Claude { on: bool },
     Alerts { on: bool },
+    /// The terminals visible on the page; output of the others is held back for a while.
+    Show { ids: Vec<u32> },
 }
 
 #[derive(Clone)]
@@ -328,6 +330,8 @@ impl Hub {
                 }
             }
             Command::Close { id } => self.close(id),
+            // Differs for every page, so `client` handles it.
+            Command::Show { .. } => {}
             Command::Activate { tab } => {
                 let mut inner = self.inner.lock().unwrap();
                 inner.workspace.activate(tab);
@@ -399,13 +403,11 @@ async fn upgrade(
     ws.on_upgrade(move |socket| client(socket, hub))
 }
 
-/// Frame: 4 bytes of pane number, then raw output.
-fn add(frames: &mut Vec<(u32, Vec<u8>)>, id: u32, bytes: &[u8]) -> usize {
-    match frames.iter_mut().find(|(i, _)| *i == id) {
-        Some((_, frame)) => frame.extend_from_slice(bytes),
-        None => frames.push((id, [&id.to_be_bytes(), bytes].concat())),
+async fn send_frames(socket: &mut WebSocket, frames: Vec<Frame>) -> Result<(), axum::Error> {
+    for (_, frame) in frames {
+        socket.send(Message::binary(frame)).await?;
     }
-    bytes.len()
+    Ok(())
 }
 
 async fn client(mut socket: WebSocket, hub: Arc<Hub>) {
@@ -432,6 +434,7 @@ async fn client(mut socket: WebSocket, hub: Arc<Hub>) {
     }
 
     let mut held: Option<Event> = None;
+    let mut hold = Hold::default();
     let mut last_out = Instant::now();
     loop {
         tokio::select! {
@@ -443,7 +446,7 @@ async fn client(mut socket: WebSocket, hub: Arc<Hub>) {
                     Event::Out(id, bytes) => {
                         if last_out.elapsed() < GATHER { tokio::time::sleep(GATHER).await }
                         // One frame per pane, so panes writing at the same time do not break each other up.
-                        let mut frames: Vec<(u32, Vec<u8>)> = Vec::new();
+                        let mut frames: Vec<Frame> = Vec::new();
                         let mut total = add(&mut frames, id, &bytes);
                         while total < MAX_FRAME {
                             match events.try_recv() {
@@ -453,17 +456,24 @@ async fn client(mut socket: WebSocket, hub: Arc<Hub>) {
                                 Err(_) => return,
                             }
                         }
-                        for (_, frame) in frames {
-                            if socket.send(Message::binary(frame)).await.is_err() { return }
-                        }
-                        last_out = Instant::now();
+                        let ready: Vec<Frame> = frames.into_iter().flat_map(|f| hold.pass(f)).collect();
+                        // Held output does not make a letter typed in the visible terminal wait.
+                        if !ready.is_empty() { last_out = Instant::now() }
+                        if send_frames(&mut socket, ready).await.is_err() { return }
                     }
                 }
+            }
+            _ = tokio::time::sleep_until(hold.due().unwrap_or_else(Instant::now).into()), if hold.due().is_some() => {
+                if send_frames(&mut socket, hold.all()).await.is_err() { return }
             }
             message = socket.recv() => {
                 let Some(Ok(message)) = message else { return };
                 let Message::Text(text) = message else { continue };
                 let reply = match serde_json::from_str::<Command>(&text) {
+                    Ok(Command::Show { ids }) => {
+                        if send_frames(&mut socket, hold.show(ids)).await.is_err() { return }
+                        continue;
+                    }
                     Ok(command) => hub.run(command).await,
                     Err(e) => Err(e.into()),
                 };

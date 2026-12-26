@@ -120,6 +120,8 @@ function onState(m) {
 
   drawTabs();
   drawSettings();
+  if (first) shown = '';
+  tellShown();
 
   if (first && !m.tabs.length) { newTab(); wantName = false; return; }
   const fresh = [...panes.keys()].filter((id) => !before.has(id));
@@ -133,6 +135,20 @@ function onState(m) {
     }
     else if (tab && !agents && !renaming) focus(tab.panes.includes(focused) ? focused : tab.panes[0]);
   });
+}
+
+// On every scroll xterm redraws all rows for the selection, even when there is none and the terminal
+// is hidden. That was most of the CPU use. Rows that really change are drawn by a separate path.
+function skipEmptySelection(term) {
+  const render = term._core?._renderService;
+  if (!render?.handleSelectionChanged) return; // a private part of xterm; it may change in an update
+  const draw = render.handleSelectionChanged.bind(render);
+  let had = false;
+  render.handleSelectionChanged = (start, end, column) => {
+    const has = !!(start && end);
+    if (has || had) draw(start, end, column);
+    had = has;
+  };
 }
 
 function createPane(id, grid) {
@@ -149,6 +165,7 @@ function createPane(id, grid) {
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(host);
+  skipEmptySelection(term);
   const p = { id, term, fit, el, cwd: '' };
   panes.set(id, p);
   term.onData((d) => !p.pending && performance.now() > quietUntil && send({ t: 'in', id, d }));
@@ -176,6 +193,14 @@ function focus(id) {
 }
 
 const visiblePanes = () => agents ? [...tiles.values()].map((t) => t.pane) : activeTab()?.panes || [];
+// The server holds back the output of the rest and sends it once a second.
+let shown = '';
+function tellShown() {
+  const open = !document.hidden && (!native || document.body.classList.contains('open'));
+  const ids = open ? visiblePanes() : [];
+  if (shown !== (shown = JSON.stringify(ids))) send({ t: 'show', ids });
+}
+document.addEventListener('visibilitychange', tellShown);
 function fitActive() {
   for (const id of visiblePanes()) {
     const p = panes.get(id);
@@ -380,6 +405,7 @@ function closeAgents() {
   $('#rest').replaceChildren();
   $('#rest').dataset.looks = '';
   animate();
+  tellShown();
   fitActive();
   drawClaude();
   const tab = activeTab();
@@ -441,6 +467,7 @@ function drawAgents() {
   }
   const n = tiles.size;
   $('#tiles').style.gridTemplateColumns = `repeat(${[1, 1, 2, 3, 2, 3, 3][n]}, minmax(0,1fr))`;
+  tellShown();
   if (n !== before) requestAnimationFrame(claimActive);
 
   const rest = list.filter((s) => !tiles.has(s.id));
@@ -631,13 +658,14 @@ window.faust = {
     document.documentElement.style.setProperty('--bar-h', barHeight + 'px');
     requestAnimationFrame(() => {
       document.body.classList.add('open');
+      tellShown();
       if (claude.on && (toAgents || agents || claude.sessions.some((s) => s.status === 'waiting'))) return openAgents();
       claimActive();
       drawClaude();
       if (!renaming) focus(focused);
     });
   },
-  close() { document.body.classList.remove('open'); animate(); },
+  close() { document.body.classList.remove('open'); animate(); tellShown(); },
 };
 
 connect();

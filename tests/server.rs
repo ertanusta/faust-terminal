@@ -158,3 +158,50 @@ async fn terminals_writing_at_once_do_not_hold_each_other_up() {
     let took = started.elapsed();
     assert!(took.as_millis() < 2500, "{took:?}, {} messages", c.frames);
 }
+
+/// Writes ten short lines, 50 ms apart; each would be a message of its own.
+const DRIP: &str = "for i in 1 2 3 4 5 6 7 8 9 10; do echo drip-$i; sleep 0.05; done; echo dripped-$((1+1))\n";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn output_of_a_hidden_terminal_is_gathered_but_still_arrives() {
+    let dir = tempfile::tempdir().unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    let hidden = c.new_tab().await;
+    let shown = c.new_tab().await;
+    c.send(json!({"t":"show","ids":[shown]})).await;
+    c.input(hidden, DRIP).await;
+    c.frames = 0;
+    c.see("dripped-2").await;
+    assert!(c.frames <= 3, "{} messages", c.frames);
+    let at = |s: &str| c.screen.rfind(s).unwrap();
+    assert!(at("drip-1\r") < at("drip-5\r") && at("drip-5\r") < at("dripped-2"), "{:?}", c.screen);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn showing_a_terminal_brings_what_was_held_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    let id = c.new_tab().await;
+    c.send(json!({"t":"show","ids":[]})).await;
+    c.input(id, "echo held-$((1+1))\n").await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let asked = std::time::Instant::now();
+    c.send(json!({"t":"show","ids":[id]})).await;
+    c.see("held-2").await;
+    assert!(asked.elapsed().as_millis() < 200, "{:?}", asked.elapsed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_to_the_terminal_is_not_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    let id = c.new_tab().await;
+    c.send(json!({"t":"show","ids":[]})).await;
+    let asked = std::time::Instant::now();
+    c.input(id, "printf 'where\\033[6n'\n").await;
+    c.see("where\x1b[6n").await;
+    assert!(asked.elapsed().as_millis() < 500, "{:?}", asked.elapsed());
+}

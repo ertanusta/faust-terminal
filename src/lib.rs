@@ -4,6 +4,7 @@ pub mod blur;
 pub mod bubble;
 pub mod config;
 pub mod files;
+pub mod hold;
 pub mod notch;
 pub mod reveal;
 pub mod server;
