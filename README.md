@@ -8,7 +8,7 @@
 
 ![Four terminals side by side with the file tree](assets/images/grid.png)
 
-Move the mouse to the notch, or press <kbd>⌥ Space</kbd>, and your terminals drop down. Go back to the notch or click another window and they are out of the way again, still running.
+Move the mouse to the notch, or press <kbd>⌥ ⇧ Space</kbd>, and your terminals drop down. Go back to the notch or click another window and they are out of the way again, still running.
 
 ## What it does
 
@@ -24,7 +24,7 @@ Move the mouse to the notch, or press <kbd>⌥ Space</kbd>, and your terminals d
 
 | Shortcut | Action |
 |---|---|
-| <kbd>⌥ Space</kbd> | Show or hide Faust |
+| <kbd>⌥ ⇧ Space</kbd> | Show or hide Faust |
 | <kbd>⌘ Esc</kbd> | Hide |
 | <kbd>⌘ T</kbd>, <kbd>⌘ 1</kbd>–<kbd>9</kbd> | New tab, go to a tab |
 | Double-click a tab | Rename it |
@@ -37,7 +37,7 @@ Move the mouse to the notch, or press <kbd>⌥ Space</kbd>, and your terminals d
 | <kbd>⌘ K</kbd> | Clear |
 | <kbd>⌘ +</kbd> <kbd>⌘ -</kbd> | Text size |
 | <kbd>⌘ ⌫</kbd> | Delete everything left of the cursor |
-| <kbd>⌘ ,</kbd> | Settings |
+| <kbd>⌘ S</kbd> or <kbd>⌘ ,</kbd> | Settings |
 | <kbd>⌘ C</kbd> <kbd>⌘ V</kbd> | Copy, paste |
 | <kbd>→</kbd> | Accept the faded suggestion |
 | <kbd>Tab</kbd> | Completion menu |
@@ -57,7 +57,11 @@ Sessions in other terminal apps are not shown.
 
 ![A character hanging from the notch with the message "Tab 1 game needs approval"](assets/images/notch.png)
 
-Mefisto drops out of the notch when a session asks for approval, has a question or finishes. Click it to open the agent page. You can turn the agent page and the alerts off separately in the settings (<kbd>⌘,</kbd>).
+Mefisto drops out of the notch when a session asks for approval, has a question or finishes. Click it to open the agent page. You can turn the agent page and the alerts off separately in the settings (<kbd>⌘S</kbd>).
+
+## Themes
+
+Pick one in the settings (<kbd>⌘S</kbd>): Black, Dusty Blue, Dusk, Mist, Iceberg, Harbor, Storm or the light Daylight. It changes the window and the terminal colors at once.
 
 ## Install
 
@@ -82,7 +86,7 @@ port = 7717          # used only on this computer
 hover_ms = 150       # how long to rest on the notch before it opens
 width = 0.86         # size of the small window, relative to the screen
 height = 0.68
-hotkey = "Alt+Space"
+hotkey = "Alt+Shift+Space"
 ai_model = "haiku"   # model used by "# question"
 ```
 

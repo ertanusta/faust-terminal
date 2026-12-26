@@ -8,6 +8,46 @@ history.replaceState(null, '', location.pathname);
 if (native) document.body.classList.add('native');
 const post = (m) => native && window.ipc.postMessage(m);
 
+// ---- themes ----
+// The first group goes to the page as CSS variables; `ansi` is red, green, yellow, blue, magenta, cyan.
+const THEMES = {
+  black: { name: 'Black', bg: '#000000', surface: '#0e0f13', line: '#23252d', text: '#d7d9e0', soft: '#aeb2bd', dim: '#7b7f8c', accent: '#ffb454', alert: '#ff7a85', select: '#3a4157' },
+  dusty: { name: 'Dusty Blue', bg: '#33445a', surface: '#3d5069', line: '#4c617c', text: '#e0e8f1', soft: '#c4d1df', dim: '#a9bacd', accent: '#abcaea', alert: '#edb1b4', select: '#55708f',
+    ansi: ['#edb1b4', '#b4d2b1', '#e3cda3', '#abcaea', '#c9bfe6', '#a8d3da'] },
+  dusk: { name: 'Dusk', bg: '#1b2333', surface: '#242e41', line: '#313d54', text: '#cfd8e8', soft: '#acb8cd', dim: '#8391ab', accent: '#8aabdc', alert: '#df949f', select: '#364767',
+    ansi: ['#df949f', '#9cc3a0', '#d9bd8b', '#8aabdc', '#ada3d8', '#88bdcd'] },
+  mist: { name: 'Mist', bg: '#232c38', surface: '#2c3745', line: '#394656', text: '#d3dce6', soft: '#b2bfcd', dim: '#8d9db0', accent: '#93b4d4', alert: '#d99a9f', select: '#40536a',
+    ansi: ['#d99a9f', '#a3c0a0', '#d6bf94', '#93b4d4', '#b3a8cf', '#93c0c6'] },
+  iceberg: { name: 'Iceberg', bg: '#1d3044', surface: '#263c53', line: '#345069', text: '#d0dce8', soft: '#aebfd0', dim: '#889db3', accent: '#8fb8dc', alert: '#e69090', select: '#3a5878',
+    ansi: ['#e69090', '#b4c894', '#e2b08a', '#8fb8dc', '#aea4d6', '#8fc6d2'] },
+  harbor: { name: 'Harbor', bg: '#20383f', surface: '#2a454d', line: '#385862', text: '#d3e2e4', soft: '#b0c6ca', dim: '#8ba6ac', accent: '#8cc3cc', alert: '#e09c98', select: '#3d6370',
+    ansi: ['#e09c98', '#a5c9a8', '#dcc08f', '#8cc3cc', '#b3aed6', '#93cfc6'] },
+  storm: { name: 'Storm', bg: '#3b4654', surface: '#465262', line: '#566375', text: '#e0e5eb', soft: '#c5cdd7', dim: '#a9b4c1', accent: '#abc4dd', alert: '#e8b2b3', select: '#5f7189',
+    ansi: ['#e8b2b3', '#b7ceb6', '#dfcca6', '#abc4dd', '#c8c0de', '#abcdd2'] },
+  daylight: { name: 'Daylight', light: true, bg: '#dde6f0', surface: '#cfdbe8', line: '#b9c8d9', text: '#2c3a4e', soft: '#435368', dim: '#566579', accent: '#35608f', alert: '#a33f4b', select: '#b4c9e0',
+    ansi: ['#a33f4b', '#3a693f', '#7d5a1c', '#35608f', '#67529b', '#24666f'] },
+};
+let theme = localStorage.getItem('faust-theme');
+if (!Object.hasOwn(THEMES, theme)) theme = 'black';
+function termTheme() {
+  const t = THEMES[theme];
+  const base = { background: t.bg, foreground: t.text, cursor: t.accent, cursorAccent: t.bg, selectionBackground: t.select, brightBlack: t.ansi ? t.dim : '#6b6f7b' };
+  if (!t.ansi) return base;
+  // Black and white are kept apart from the background, so they are readable in the light theme too.
+  Object.assign(base, { black: t.line, white: t.soft, brightWhite: t.text });
+  ['red', 'green', 'yellow', 'blue', 'magenta', 'cyan'].forEach((c, i) => {
+    base[c] = base['bright' + c[0].toUpperCase() + c.slice(1)] = t.ansi[i];
+  });
+  return base;
+}
+function applyTheme(next = theme) {
+  theme = next;
+  const t = THEMES[theme], css = document.documentElement.style;
+  for (const k of ['bg', 'surface', 'line', 'text', 'soft', 'dim', 'accent', 'alert']) css.setProperty('--' + k, t[k]);
+  $('#panel').style.colorScheme = t.light ? 'light' : 'dark';
+  for (const p of panes.values()) p.term.options.theme = termTheme();
+}
+
 const panes = new Map();           // id -> {term, fit, el, cwd}
 let ws, state = { tabs: [], active: 0 }, home = '/';
 let focused = 0, fontSize = +localStorage.getItem('faust-font') || 13;
@@ -160,7 +200,7 @@ function createPane(id, grid) {
   grid.append(el);
   const term = new Terminal({
     fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace', fontSize, scrollback: 2000,
-    theme: { background: '#000000', foreground: '#d7d9e0', cursor: '#ffb454', brightBlack: '#6b6f7b', selectionBackground: '#3a4157' },
+    theme: termTheme(),
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -562,6 +602,13 @@ function drawSettings() {
   $('#s-claude').checked = claude.on;
   $('#s-alerts').checked = !!claude.alerts;
 }
+$('#themes').append(...Object.entries(THEMES).map(([id, t]) => {
+  const label = el('label'), radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'theme', value: id, checked: id === theme });
+  label.style.cssText = `background:${t.bg};color:${t.text};--dot:${t.accent}`;
+  radio.onchange = () => { applyTheme(id); localStorage.setItem('faust-theme', id); };
+  label.append(radio, t.name);
+  return label;
+}));
 function toggleSettings(open = $('#settings').hidden) {
   $('#settings').hidden = !open;
   $('#b-settings').classList.toggle('on', open);
@@ -631,7 +678,9 @@ window.addEventListener('keydown', (e) => {
   const step = (d) => { const list = visiblePanes(); if (list.length) focus(list[(list.indexOf(focused) + d + list.length) % list.length]); };
   const actions = {
     t: newTab, d: split, enter: toggleFull, escape: () => post('hide'), w: closePane, b: toggleTree,
-    j: toggleAgents, ',': () => toggleSettings(),
+    j: toggleAgents,
+    // On some layouts, such as Turkish Q, 1Password takes ⌘, for itself (it is ⌘\ there); hence ⌘S.
+    s: () => toggleSettings(), ',': () => toggleSettings(),
     k: () => panes.get(focused)?.term.clear(),
     '[': () => step(-1), ']': () => step(1),
     '+': () => zoom(1), '=': () => zoom(1), '-': () => zoom(-1),
@@ -668,6 +717,7 @@ window.faust = {
   close() { document.body.classList.remove('open'); animate(); tellShown(); },
 };
 
+applyTheme();
 connect();
 loadSheet();
 applyFull();

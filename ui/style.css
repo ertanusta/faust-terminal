@@ -1,4 +1,4 @@
-:root { --bg:#000; --surface:#0e0f13; --line:#23252d; --text:#d7d9e0; --dim:#7b7f8c; --accent:#ffb454; --alert:#ff7a85; --notch-w:0px; --bar-h:38px; }
+:root { --bg:#000; --surface:#0e0f13; --line:#23252d; --text:#d7d9e0; --soft:#aeb2bd; --dim:#7b7f8c; --accent:#ffb454; --alert:#ff7a85; --notch-w:0px; --bar-h:38px; }
 * { box-sizing:border-box; margin:0; padding:0; }
 html, body { height:100%; background:transparent; color:var(--text); font:12px -apple-system, system-ui, sans-serif; overflow:hidden; -webkit-user-select:none; user-select:none; }
 #panel { position:relative; height:100%; display:flex; flex-direction:column; background:var(--bg); border:1px solid var(--line); border-top:0; border-radius:0 0 18px 18px; overflow:hidden; }
@@ -24,13 +24,17 @@ button.on { color:var(--accent); }
 #usage .low b { color:var(--alert); }
 #usage.old { opacity:.55; }
 [hidden] { display:none !important; }
-#settings { position:absolute; top:calc(var(--bar-h) + 6px); right:10px; z-index:20; width:340px; max-width:calc(100% - 20px); background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:6px 14px; box-shadow:0 12px 32px #000a; }
-#settings label { display:flex; align-items:center; gap:16px; padding:10px 0; cursor:pointer; }
-#settings label + label { border-top:1px solid var(--line); }
-#settings label span { flex:1; }
+#settings { position:absolute; top:calc(var(--bar-h) + 6px); right:10px; z-index:20; width:340px; max-width:calc(100% - 20px); background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:6px 14px; box-shadow:0 12px 32px #0005; }
+#themes { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; padding:8px 0 12px; }
+#themes label { display:flex; align-items:center; gap:7px; padding:9px; border-radius:8px; box-shadow:0 0 0 1px var(--line); cursor:pointer; white-space:nowrap; font-size:11.5px; }
+#themes label:has(:checked) { box-shadow:0 0 0 2px var(--accent); }
+#themes label:has(:focus-visible) { outline:2px solid var(--text); outline-offset:3px; }
+#themes input { -webkit-appearance:none; appearance:none; flex:none; width:9px; height:9px; border-radius:50%; background:var(--dot); outline:0; }
+#settings > label { display:flex; align-items:center; gap:16px; padding:10px 0; border-top:1px solid var(--line); cursor:pointer; }
+#settings > label span { flex:1; }
 #settings b { display:block; font-weight:600; }
 #settings small { display:block; color:var(--dim); font-size:11px; line-height:1.4; margin-top:2px; }
-[role=switch] { -webkit-appearance:none; appearance:none; flex:none; width:34px; height:20px; border-radius:10px; background:#3a3d48; position:relative; cursor:pointer; }
+[role=switch] { -webkit-appearance:none; appearance:none; flex:none; width:34px; height:20px; border-radius:10px; background:var(--dim); position:relative; cursor:pointer; }
 [role=switch]::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; }
 [role=switch]:checked { background:var(--accent); }
 [role=switch]:checked::after { left:16px; }
@@ -40,7 +44,7 @@ main { flex:1; min-height:0; display:flex; border-top:1px solid var(--line); }
 #tree { flex:1; display:flex; flex-direction:column; min-height:0; }
 body.no-tree #side, body.agents #side, body.agents #grids, body:not(.agents) #agents { display:none; }
 #b-claude.working { color:var(--accent); }
-#b-claude.waiting { background:var(--alert); color:#1a0508; font-weight:600; }
+#b-claude.waiting { background:var(--alert); color:var(--bg); font-weight:600; }
 #agents { flex:1; min-width:0; display:flex; flex-direction:column; }
 #tiles { flex:1; min-height:0; display:grid; gap:1px; grid-auto-rows:minmax(0,1fr); background:var(--line); }
 #tiles:empty { display:none; }
@@ -71,7 +75,7 @@ canvas { flex:none; display:block; image-rendering:pixelated; }
 #root-name { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #files { overflow:auto; flex:1; padding-bottom:12px; }
 .row { display:block; width:100%; text-align:left; border-radius:0; padding:2px 8px; overflow:hidden; text-overflow:ellipsis; color:var(--text); }
-.row.file { color:#aeb2bd; }
+.row.file { color:var(--soft); }
 #grids { flex:1; min-width:0; position:relative; }
 .grid { position:absolute; inset:0; display:none; gap:1px; background:var(--line); grid-auto-rows:minmax(0,1fr); }
 .grid.on { display:grid; }

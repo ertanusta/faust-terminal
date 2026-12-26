@@ -20,14 +20,14 @@ pub struct Settings {
 }
 
 pub const DEFAULT_FILE: &str = "# Faust settings. Restart the app after editing this file.\n\
-port = 7717\nhover_ms = 150\nwidth = 0.86\nheight = 0.68\nhotkey = \"Alt+Space\"\n\
+port = 7717\nhover_ms = 150\nwidth = 0.86\nheight = 0.68\nhotkey = \"Alt+Shift+Space\"\n\
 # Model used by \"# question\": haiku or sonnet\nai_model = \"haiku\"\n\
 # Agent page: the Claude Code sessions running in Faust, side by side\nclaude_sessions = true\n\
 # Tell me at the notch when a session needs me while Faust is hidden\nnotch_alerts = true\n";
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { port: 7717, hover_ms: 150, width: 0.86, height: 0.68, hotkey: "Alt+Space".into(), ai_model: "haiku".into(), claude_sessions: true, notch_alerts: true }
+        Settings { port: 7717, hover_ms: 150, width: 0.86, height: 0.68, hotkey: "Alt+Shift+Space".into(), ai_model: "haiku".into(), claude_sessions: true, notch_alerts: true }
     }
 }
 

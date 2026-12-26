@@ -22,7 +22,7 @@
       <span id="usage" hidden></span>
       <button id="b-split" title="Add a terminal to the grid (⌘D)">⊞ Split</button>
       <button id="b-full" class="native" title="Full screen / small window (⌘↩)">Shrink</button>
-      <button id="b-settings" title="Settings (⌘,)">⚙</button>
+      <button id="b-settings" title="Settings (⌘S)">⚙</button>
       <button id="b-quit" class="native" title="Quit Faust">⏻</button>
     </div>
   </header>
@@ -34,6 +34,7 @@
     <div id="agents"><div id="tiles"></div><p id="calm"></p><div id="rest"></div></div>
   </main>
   <div id="settings" role="dialog" aria-label="Settings" hidden>
+    <div id="themes" role="radiogroup" aria-label="Theme"></div>
     <label><span><b>Agent page</b><small>See the Claude Code sessions running in Faust side by side (⌘J).</small></span><input id="s-claude" type="checkbox" role="switch"></label>
     <label><span><b>Notch alerts</b><small>When Faust is hidden, show at the notch that a session needs you or is done.</small></span><input id="s-alerts" type="checkbox" role="switch"></label>
   </div>
