@@ -4,7 +4,11 @@
 //! `claude agents --json`, gives the same information but starts a ~110 MB process on every call,
 //! so the files are read directly. If the format changes, missing fields are left empty.
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use serde_json::Value;
+use std::{fs::File, io::{Read, Seek, SeekFrom}, path::PathBuf};
+
+/// How much of a session's record is read first, from its end; the whole file can be tens of MB.
+const TAIL: u64 = 256 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,6 +110,51 @@ impl Tracker {
         found.sort_by(|a, b| (a.started_at, &a.id).cmp(&(b.started_at, &b.id)));
         found
     }
+
+    /// Claude's last reply in a session, as Markdown. Read only when asked for.
+    pub fn last_reply(&self, session: &str) -> Option<String> {
+        let name = format!("{session}.jsonl");
+        let path = std::fs::read_dir(self.dir.join("projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())?;
+        let mut file = File::open(path).ok()?;
+        let size = file.metadata().ok()?.len();
+        let mut tail = TAIL;
+        loop {
+            let from = size.saturating_sub(tail);
+            file.seek(SeekFrom::Start(from)).ok()?;
+            let mut bytes = Vec::new();
+            (&mut file).take(size - from).read_to_end(&mut bytes).ok()?;
+            let (reply, whole) = reply_in(&bytes);
+            if whole || from == 0 { return reply }
+            tail *= 4;
+        }
+    }
+}
+
+/// The last reply in the end of a record, and whether its beginning is there too.
+/// Every part of a message is on its own line, with the same message id.
+fn reply_in(bytes: &[u8]) -> (Option<String>, bool) {
+    let mut id = Value::Null;
+    let mut parts: Vec<String> = Vec::new();
+    let mut whole = false;
+    // Lines cut in half are not valid JSON and are skipped.
+    for row in bytes.rsplit(|b| *b == b'\n').filter_map(|line| serde_json::from_slice::<Value>(line).ok()) {
+        let (kind, message) = (&row["type"], &row["message"]);
+        if row["isSidechain"] == true || row["isApiErrorMessage"] == true || (kind != "assistant" && kind != "user") { continue }
+        if !parts.is_empty() && (kind == "user" || message["id"] != id) {
+            whole = true;
+            break;
+        }
+        if kind == "user" { continue }
+        for block in message["content"].as_array().into_iter().flatten().rev() {
+            let text = block["text"].as_str().unwrap_or("").trim();
+            if block["type"] == "text" && !text.is_empty() {
+                id = message["id"].clone();
+                parts.push(text.into());
+            }
+        }
+    }
+    parts.reverse();
+    ((!parts.is_empty()).then(|| parts.join("\n\n")), whole)
 }
 
 #[cfg(test)]
@@ -154,6 +203,37 @@ mod tests {
         let s = t.scan(&[(1, 0)], |pid| (pid != 1).then_some(Process { started_ms: 90_000, tty: 0 }));
         assert_eq!(s, []);
         assert_eq!(Tracker::new("/missing".into()).scan(&[(1, 7)], alive), []);
+    }
+
+    fn say(id: &str, text: &str) -> String {
+        format!(r#"{{"type":"assistant","message":{{"id":"{id}","content":[{{"type":"text","text":"{text}"}}]}}}}"#) + "\n"
+    }
+
+    #[test]
+    fn last_reply_joins_the_parts_of_one_message_and_skips_the_rest() {
+        let log = [
+            say("m1", "old"),
+            say("m2", "first part"),
+            r#"{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","name":"Bash"}]}}"#.to_string() + "\n",
+            say("m2", "second **part**"),
+            r#"{"type":"user","message":{"content":"thanks"}}"#.to_string() + "\n",
+            r#"{"type":"assistant","isSidechain":true,"message":{"id":"m3","content":[{"type":"text","text":"subagent"}]}}"#.to_string() + "\n",
+            r#"{"type":"assistant","isApiErrorMessage":true,"message":{"id":"m4","content":[{"type":"text","text":"error"}]}}"#.to_string() + "\n",
+            r#"{"type":"assistant","message":{"id":"m5","content":[{"type":"te"#.to_string(),
+        ].concat();
+        let (_d, t) = claude(&[("projects/-p-api/a.jsonl", &log), ("projects/-p-api/empty.jsonl", "")]);
+        assert_eq!(t.last_reply("a").as_deref(), Some("first part\n\nsecond **part**"));
+        assert_eq!(t.last_reply("empty"), None);
+        assert_eq!(t.last_reply("missing"), None);
+    }
+
+    #[test]
+    fn last_reply_is_found_behind_a_long_tool_result() {
+        // The non-ASCII filler makes the reads start in the middle of a character.
+        let long = format!("{{\"type\":\"user\",\"message\":{{\"content\":\"{}\"}}}}\n", "é".repeat(TAIL as usize * 3));
+        let log = [long.clone(), say("m1", "café"), long].concat();
+        let (_d, t) = claude(&[("projects/p/a.jsonl", &log)]);
+        assert_eq!(t.last_reply("a").as_deref(), Some("café"));
     }
 
     #[test]

@@ -13,8 +13,8 @@ use faust::{
 use global_hotkey::{hotkey::HotKey, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use muda::{Menu, PredefinedMenuItem, Submenu};
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplication, NSEvent, NSScreen, NSWindow, NSWindowCollectionBehavior, NSWorkspace};
-use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_app_kit::{NSApplication, NSEvent, NSPasteboard, NSPasteboardTypeString, NSScreen, NSWindow, NSWindowCollectionBehavior, NSWorkspace};
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -126,6 +126,12 @@ fn main() -> anyhow::Result<()> {
         .with_transparent(true)
         .with_accept_first_mouse(true)
         .with_ipc_handler(move |request| {
+            if let Some(text) = request.body().strip_prefix("copy ") {
+                let clipboard = NSPasteboard::generalPasteboard();
+                clipboard.clearContents();
+                clipboard.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString });
+                return;
+            }
             let message = match request.body().as_str() {
                 "ready" => Message::Ready,
                 "engaged" => Message::Engaged,

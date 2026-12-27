@@ -19,6 +19,7 @@ Move the mouse to the notch, or press <kbd>⌥ ⇧ Space</kbd>, and your termina
 - **Agent page.** Every Claude Code session you run in Faust, live and side by side.
 - **Notch alerts.** When Faust is hidden and a session needs you, you hear about it at the notch.
 - **Themes.** Seven dark and one light, for the window and the terminals. Claude Code can [follow along](#themes).
+- **Copy the last output.** <kbd>⌘ ⇧ C</kbd> copies [Claude's last reply or the last command's output](#copy-the-last-output), with nothing to select.
 - **Small.** Written in Rust with the WebKit that comes with macOS. About 100 MB with one terminal open, WebKit's processes included.
 
 ## Shortcuts
@@ -41,11 +42,19 @@ Move the mouse to the notch, or press <kbd>⌥ ⇧ Space</kbd>, and your termina
 | <kbd>⌘ ⌫</kbd> | Delete everything left of the cursor |
 | <kbd>⌘ S</kbd> or <kbd>⌘ ,</kbd> | Settings |
 | <kbd>⌘ C</kbd> <kbd>⌘ V</kbd> | Copy, paste |
+| <kbd>⌘ ⇧ C</kbd> | Copy the last output |
 | <kbd>→</kbd> | Accept the faded suggestion |
 | <kbd>Tab</kbd> | Completion menu |
 | `# question` <kbd>↩</kbd> | Turn a question into a command |
 
 With Claude Code installed, type `# which process is using port 3000` and press Enter. The command is written on the line for you to check; it runs only when you press Enter again.
+
+## Copy the last output
+
+Press <kbd>⌘⇧C</kbd> and the last output of the selected terminal is on the clipboard.
+
+- **In Claude Code** it is Claude's last reply as Markdown, without the line breaks and borders of the screen. Faust reads it from the session's own record in `~/.claude/projects`.
+- **In the shell** it is the output of the last command, or what a running command has written so far. Only what is still in the terminal's history (2000 lines) can be copied.
 
 ## Agent page
 

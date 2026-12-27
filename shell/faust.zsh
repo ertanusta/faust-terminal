@@ -7,6 +7,15 @@ _faust_cwd() { printf '\e]7;file://%s%s\a' "$HOST" "$PWD" }
 add-zsh-hook precmd _faust_cwd
 _faust_cwd
 
+# Marks where the output of a command starts and ends, for ⌘⇧C.
+_faust_output_start() { printf '\e]133;C\a' }
+_faust_output_end() { printf '\e]133;D\a' }
+add-zsh-hook preexec _faust_output_start
+# zsh prints a "%" after output without a newline, before any hook runs; the mark goes in front of it.
+PROMPT_EOL_MARK=$'%{\e]133;D\a%}'${PROMPT_EOL_MARK-'%B%S%#%s%b'}
+# For when that is turned off. First in line, so what other hooks print is not taken for output.
+precmd_functions=(_faust_output_end $precmd_functions)
+
 # ⌘⌫ (Ctrl+U) deletes only what is left of the cursor, as on a Mac. If you have bound this key yourself, it is left alone.
 [[ $(bindkey '^U') == *' kill-whole-line' ]] && bindkey '^U' backward-kill-line
 

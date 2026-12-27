@@ -109,6 +109,31 @@ async fn claude_sessions_appear_in_their_pane_and_can_be_turned_off() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_last_reply_is_given_even_with_the_agent_page_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let claude = dir.path().join(".claude");
+    std::fs::create_dir_all(claude.join("sessions")).unwrap();
+    std::fs::create_dir_all(claude.join("projects/p")).unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    let pane = c.new_tab().await;
+    c.send(json!({"t":"last","id":pane})).await;
+    assert_eq!(c.until("last").await, json!({"t":"last","id":pane,"claude":false,"text":null}));
+
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+    c.input(pane, &format!(
+        "echo '{{\"pid\":'$$',\"sessionId\":\"s1\",\"startedAt\":{now}}}' > {}/sessions/1.json; echo written-$((1+1))\n", claude.display(),
+    )).await;
+    c.see("written-2").await;
+    c.send(json!({"t":"last","id":pane})).await;
+    assert_eq!(c.until("last").await, json!({"t":"last","id":pane,"claude":true,"text":null}));
+
+    std::fs::write(claude.join("projects/p/s1.jsonl"), "{\"type\":\"assistant\",\"message\":{\"id\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"**Done**\"}]}}\n").unwrap();
+    c.send(json!({"t":"last","id":pane})).await;
+    assert_eq!(c.until("last").await["text"], "**Done**");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_theme_is_written_for_claude_code_only_where_it_is_installed() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(".claude/themes/faust.json");

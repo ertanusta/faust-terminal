@@ -132,6 +132,8 @@ enum Command {
     Activate { tab: u32 },
     Rename { tab: u32, name: String },
     Ls { path: PathBuf },
+    /// Claude's last reply in a pane, for copying.
+    Last { id: u32 },
     Claude { on: bool },
     Alerts { on: bool },
     /// The page's colors as a Claude Code theme.
@@ -377,6 +379,14 @@ impl Hub {
             Command::Ls { path } => {
                 let entries = files::list_dir(&path)?;
                 return Ok(Some(json!({"t": "ls", "path": path, "entries": entries})));
+            }
+            Command::Last { id } => {
+                // Looked up here, because the watcher may be off.
+                let tty = self.inner.lock().unwrap().panes.get(&id).and_then(|p| p.tty);
+                let tracker = Tracker::new(self.config.claude_dir.clone());
+                let session = tty.and_then(|tty| tracker.scan(&[(id, tty)], sessions::process).pop());
+                let text = session.as_ref().and_then(|s| tracker.last_reply(&s.id));
+                return Ok(Some(json!({"t": "last", "id": id, "claude": session.is_some(), "text": text})));
             }
             Command::Claude { on } => {
                 let alerts = self.inner.lock().unwrap().alerts;

@@ -125,6 +125,7 @@ function connect() {
     if (m.t === 'state') onState(m);
     else if (m.t === 'replay') replay(m);
     else if (m.t === 'ls') onList(m);
+    else if (m.t === 'last') onLast(m);
     else if (m.t === 'claude') { claude = m; drawClaude(); }
     else if (m.t === 'error') { note(m.msg); drawSettings(); }
   };
@@ -136,6 +137,7 @@ function replay(m) {
   const p = panes.get(m.id);
   if (!p) return;
   p.term.reset();
+  p.start = p.end = null;
   p.pending = [];
   const next = (i) => {
     const part = m.parts[i];
@@ -266,6 +268,19 @@ function createPane(id, grid) {
     drawTabs();
     return true;
   });
+  // faust.zsh reports where the output of a command starts (C) and ends (D).
+  term.parser.registerOscHandler(133, (mark) => {
+    if (mark[0] === 'C') {
+      p.start?.dispose();
+      p.end?.dispose();
+      p.start = term.registerMarker(0);
+      p.end = null;
+    } else if (mark[0] === 'D' && p.start && !p.end) {
+      p.end = term.registerMarker(0);
+      p.endColumn = term.buffer.active.cursorX;
+    }
+    return true;
+  });
   el.addEventListener('mousedown', () => focus(id));
   if (el.clientWidth) fit.fit();
 }
@@ -279,6 +294,44 @@ function focus(id) {
   showTree(p.cwd || home);
   drawTabs();
   remember();
+}
+
+// ---- copying the last output ----
+// Nothing is kept for this: Claude's reply is read from its record, a command's output from the terminal's history.
+const copyLast = () => panes.has(focused) && send({ t: 'last', id: focused });
+function onLast(m) {
+  const p = panes.get(m.id);
+  if (!p) return;
+  const text = m.claude ? m.text : lastOutput(p);
+  if (!text) return toast(p, 'Nothing to copy');
+  // The window writes to the clipboard; WebKit allows a page to do it only right after a key press.
+  if (native) post('copy ' + text);
+  else navigator.clipboard?.writeText(text);
+  toast(p, '✓ Copied');
+}
+function lastOutput(p) {
+  const buffer = p.term.buffer.normal;
+  if (!p.start || p.end?.isDisposed) return '';
+  // If the start is gone, it was cleared or pushed out of the history: what is left starts at the top.
+  const from = p.start.isDisposed ? 0 : p.start.line;
+  const to = p.end ? p.end.line : buffer.baseY + buffer.cursorY;
+  const column = p.end ? p.endColumn : buffer.cursorX;
+  let text = '';
+  for (let y = from; y <= to; y++) {
+    const line = buffer.getLine(y);
+    if (!line) break;
+    // A long line continues on the next row; it is put back together.
+    const wraps = y < to && buffer.getLine(y + 1)?.isWrapped;
+    if (y > from && !line.isWrapped) text += '\n';
+    text += line.translateToString(!wraps, 0, y === to ? column : undefined);
+  }
+  return text.replace(/^\n+|\s+$/g, '');
+}
+function toast(p, text) {
+  p.el.querySelector('.toast')?.remove();
+  const t = el('div', 'toast', text);
+  p.el.append(t);
+  setTimeout(() => t.remove(), 1200);
 }
 
 const visiblePanes = () => agents ? [...tiles.values()].map((t) => t.pane) : activeTab()?.panes || [];
@@ -738,6 +791,7 @@ window.addEventListener('keydown', (e) => {
   // xterm does not handle ⌘⌫, ⌘← and ⌘→. Text fields such as the name box keep the browser's own editing.
   const edit = { backspace: '\x15', arrowleft: '\x01', arrowright: '\x05' }[k];
   if (edit && e.target.matches?.('.xterm-helper-textarea')) action = () => send({ t: 'in', id: focused, d: edit });
+  if (k === 'c' && e.shiftKey) action = copyLast; // plain ⌘C is left to the Edit menu
   if (/^[1-9]$/.test(k)) action = () => state.tabs[k - 1] && goToTab(state.tabs[k - 1].id);
   if (!action) return;
   e.preventDefault();

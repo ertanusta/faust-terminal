@@ -4,6 +4,9 @@ use faust::server::Shell;
 use common::*;
 use std::os::unix::fs::PermissionsExt;
 
+/// Printed right before the output of a command.
+const START: &str = "\r\n\x1b]133;C\x07";
+
 /// Starts zsh with a temporary HOME and a fake `claude`.
 async fn zsh() -> (tempfile::TempDir, Client, u64) {
     let home = tempfile::tempdir().unwrap();
@@ -41,7 +44,7 @@ async fn shows_history_ghost_text_and_right_arrow_accepts_it() {
     c.see("den-command").await;
     c.screen.clear();
     c.input(id, "\x1b[C\r").await;
-    c.see("\r\nhidden-command\r\n").await;
+    c.see(&format!("{START}hidden-command\r\n")).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -95,6 +98,23 @@ async fn claude_in_a_pane_saves_its_usage_unless_the_user_has_a_status_line() {
     assert!(c.screen.contains("args[-c]"), "{:?}", c.screen);
 }
 
+/// ⌘⇧C copies what is between these marks.
+#[tokio::test(flavor = "multi_thread")]
+async fn marks_where_the_output_of_a_command_starts_and_ends() {
+    let (_home, mut c, id) = zsh().await;
+    c.screen.clear();
+    c.input(id, "echo out-$((1+1))\r").await;
+    c.see("\x1b]133;C\x07out-2\r\n\x1b]133;D\x07").await;
+    // Without a newline zsh adds a "%"; it is not part of the output.
+    c.input(id, "printf bare-$((2+2))\r").await;
+    c.see("\x1b]133;C\x07bare-4\x1b]133;D\x07").await;
+    c.see("%").await;
+    // The user can turn zsh's mark off.
+    c.input(id, "unsetopt prompt_sp\r").await;
+    c.input(id, "echo off-$((3+3))\r").await;
+    c.see("\x1b]133;C\x07off-6\r\n\x1b]133;D\x07").await;
+}
+
 /// ⌘⌫ reaches the terminal as Ctrl+U; as on a Mac, it deletes only what is left of the cursor.
 #[tokio::test(flavor = "multi_thread")]
 async fn ctrl_u_deletes_only_what_is_left_of_the_cursor() {
@@ -102,8 +122,8 @@ async fn ctrl_u_deletes_only_what_is_left_of_the_cursor() {
     c.input(id, "echo removed; echo kept-$((4+4))").await;
     c.input(id, &"\x1b[D".repeat("echo kept-$((4+4))".len())).await;
     c.input(id, "\x15\r").await;
-    c.see("\r\nkept-8\r\n").await;
-    assert!(!c.screen.contains("\r\nremoved\r\n"));
+    c.see(&format!("{START}kept-8\r\n")).await;
+    assert!(!c.screen.contains("removed\r\n"));
 }
 
 /// ⌘← and ⌘→ reach the terminal as Ctrl+A and Ctrl+E.
@@ -113,5 +133,5 @@ async fn ctrl_a_and_ctrl_e_go_to_the_ends_of_the_line() {
     c.input(id, "middle-$((4+4))").await;
     c.input(id, "\x01echo start-").await;
     c.input(id, "\x05-end\r").await;
-    c.see("\r\nstart-middle-8-end\r\n").await;
+    c.see(&format!("{START}start-middle-8-end\r\n")).await;
 }
