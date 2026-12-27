@@ -735,8 +735,9 @@ window.addEventListener('keydown', (e) => {
     '+': () => zoom(1), '=': () => zoom(1), '-': () => zoom(-1),
   };
   let action = actions[k];
-  // xterm does not handle ⌘⌫. Text fields such as the name box keep the browser's own deletion.
-  if (k === 'backspace' && e.target.matches?.('.xterm-helper-textarea')) action = () => send({ t: 'in', id: focused, d: '\x15' });
+  // xterm does not handle ⌘⌫, ⌘← and ⌘→. Text fields such as the name box keep the browser's own editing.
+  const edit = { backspace: '\x15', arrowleft: '\x01', arrowright: '\x05' }[k];
+  if (edit && e.target.matches?.('.xterm-helper-textarea')) action = () => send({ t: 'in', id: focused, d: edit });
   if (/^[1-9]$/.test(k)) action = () => state.tabs[k - 1] && goToTab(state.tabs[k - 1].id);
   if (!action) return;
   e.preventDefault();

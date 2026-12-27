@@ -105,3 +105,13 @@ async fn ctrl_u_deletes_only_what_is_left_of_the_cursor() {
     c.see("\r\nkept-8\r\n").await;
     assert!(!c.screen.contains("\r\nremoved\r\n"));
 }
+
+/// ⌘← and ⌘→ reach the terminal as Ctrl+A and Ctrl+E.
+#[tokio::test(flavor = "multi_thread")]
+async fn ctrl_a_and_ctrl_e_go_to_the_ends_of_the_line() {
+    let (_home, mut c, id) = zsh().await;
+    c.input(id, "middle-$((4+4))").await;
+    c.input(id, "\x01echo start-").await;
+    c.input(id, "\x05-end\r").await;
+    c.see("\r\nstart-middle-8-end\r\n").await;
+}

@@ -37,6 +37,7 @@ Move the mouse to the notch, or press <kbd>⌥ ⇧ Space</kbd>, and your termina
 | <kbd>⌘ ↩</kbd> | Switch between full screen and a small window |
 | <kbd>⌘ K</kbd> | Clear |
 | <kbd>⌘ +</kbd> <kbd>⌘ -</kbd> | Text size |
+| <kbd>⌘ ←</kbd> <kbd>⌘ →</kbd> | Go to the start or end of the line |
 | <kbd>⌘ ⌫</kbd> | Delete everything left of the cursor |
 | <kbd>⌘ S</kbd> or <kbd>⌘ ,</kbd> | Settings |
 | <kbd>⌘ C</kbd> <kbd>⌘ V</kbd> | Copy, paste |
