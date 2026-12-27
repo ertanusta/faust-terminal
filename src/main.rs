@@ -13,7 +13,7 @@ use faust::{
 use global_hotkey::{hotkey::HotKey, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use muda::{Menu, PredefinedMenuItem, Submenu};
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplication, NSEvent, NSPasteboard, NSPasteboardTypeString, NSScreen, NSWindow, NSWindowCollectionBehavior, NSWorkspace};
+use objc2_app_kit::{NSApplication, NSApplicationPresentationOptions, NSEvent, NSPasteboard, NSPasteboardTypeString, NSScreen, NSWindow, NSWindowCollectionBehavior, NSWorkspace};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use std::{
     path::PathBuf,
@@ -75,6 +75,17 @@ fn place(window: &NSWindow, screen: &Screen, full: bool, settings: &config::Sett
     let panel = panel_frame(screen.frame, w, h);
     window.setFrame_display(NSRect::new(NSPoint::new(panel.x, panel.y), NSSize::new(panel.w, panel.h)), true);
     panel
+}
+
+/// Hides the menu bar behind the full-screen panel; otherwise the menus and icons of the app behind
+/// can show over it. macOS applies this only while Faust is active and requires hiding the Dock too.
+fn hide_menu_bar(mtm: MainThreadMarker, on: bool) {
+    let options = if on {
+        NSApplicationPresentationOptions::HideMenuBar | NSApplicationPresentationOptions::HideDock
+    } else {
+        NSApplicationPresentationOptions::empty()
+    };
+    NSApplication::sharedApplication(mtm).setPresentationOptions(options);
 }
 
 /// The app in front. Helpers without a menu (Faust included) do not count: when Mission Control
@@ -236,6 +247,7 @@ fn main() -> anyhow::Result<()> {
                 let mouse = NSEvent::mouseLocation();
                 if let (true, Some(screen)) = (shown, screen_at(mtm, mouse.x, mouse.y)) {
                     panel = place(ns_window, &screen, full, &settings);
+                    if !debug_cycle { hide_menu_bar(mtm, full) }
                     // The mouse may end up outside after shrinking; the panel should not close by itself.
                     engaged = true;
                 }
@@ -339,6 +351,7 @@ fn main() -> anyhow::Result<()> {
                     #[allow(deprecated)]
                     NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
                     window.set_focus();
+                    hide_menu_bar(mtm, full);
                 }
                 let gap = if screen.notch_w > 0.0 { screen.notch_w + 12.0 } else { 0.0 };
                 if !debug_cycle { let _ = webview.focus(); }
@@ -361,6 +374,8 @@ fn main() -> anyhow::Result<()> {
             window.set_visible(false);
             // Gives the focus back to the previous app.
             NSApplication::sharedApplication(mtm).hide(None);
+            // Only after hiding, so that it does not take the focus back.
+            hide_menu_bar(mtm, false);
         }
         lively = moved_at.elapsed() < ALERT.max(Duration::from_millis(settings.hover_ms * 2)) || hide_at.is_some() || cycle_at.is_some()
             || reveal.running() || bubble.as_ref().is_some_and(Bubble::lively) || shown && !debug_show && !engaged
