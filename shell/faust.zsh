@@ -31,19 +31,15 @@ fi
 
 # Faded suggestion. Stays out of the way if zsh-autosuggestions is already loaded.
 if (( ! $+functions[_zsh_autosuggest_start] )); then
-  typeset -g _faust_hl=
   _faust_suggest() {
-    if [[ -n $_faust_hl ]]; then
-      region_highlight=("${(@)region_highlight:#$_faust_hl}")
-      _faust_hl=
-    fi
+    # zsh moves the positions as the line changes, so the entry is found by its memo.
+    region_highlight=("${(@)region_highlight:#*memo=faust*}")
     POSTDISPLAY=
     [[ -n $BUFFER && $CURSOR == $#BUFFER ]] || return 0
     local m=${history[(r)${(b)BUFFER}*]}
     [[ -n $m && $m != $BUFFER ]] || return 0
     POSTDISPLAY=${m#"$BUFFER"}
-    _faust_hl="$#BUFFER $(( $#BUFFER + $#POSTDISPLAY )) fg=8"
-    region_highlight+=("$_faust_hl")
+    region_highlight+=("$#BUFFER $(( $#BUFFER + $#POSTDISPLAY )) fg=8 memo=faust")
   }
   _faust_finish() { POSTDISPLAY= }
   _faust_forward() {

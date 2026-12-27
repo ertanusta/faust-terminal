@@ -47,6 +47,25 @@ async fn shows_history_ghost_text_and_right_arrow_accepts_it() {
     c.see(&format!("{START}hidden-command\r\n")).await;
 }
 
+/// The accepted text is drawn again in the normal color, also after typing letter by letter.
+#[tokio::test(flavor = "multi_thread")]
+async fn accepted_suggestion_is_no_longer_faded() {
+    let (_home, mut c, id) = zsh().await;
+    for key in ["e", "c", "h", "o", " ", "h", "i", "d"] {
+        c.screen.clear();
+        c.input(id, key).await;
+        c.see(key).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    c.screen.clear();
+    c.input(id, "\x1b[C").await;
+    // zsh repeats the color code between the letters.
+    while !c.screen.replace("\x1b[39m", "").contains("den-command") {
+        c.next().await.expect("connection closed");
+    }
+    assert!(!c.screen.contains("\x1b[90m"), "{:?}", c.screen);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn hash_prompt_writes_a_command_but_does_not_run_it() {
     let (_home, mut c, id) = zsh().await;
