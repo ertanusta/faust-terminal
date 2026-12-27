@@ -217,6 +217,28 @@ function skipEmptySelection(term) {
   };
 }
 
+// Programs that scroll by themselves, such as Claude Code in full screen, are told about the wheel.
+// xterm counts only 30% of a slow trackpad movement and at most one line per event, so scrolling
+// came in jumps. Here the program is told once for every line the fingers move.
+function wheelByLine(term) {
+  const core = term._core, mouse = core?._mouseService, reports = core?.coreMouseService;
+  if (!mouse?.getMouseReportCoords || !reports?.triggerMouseEvent) return; // private parts of xterm
+  let rest = 0;
+  term.attachCustomWheelEventHandler((e) => {
+    const height = core._renderService?.dimensions?.css?.cell?.height;
+    // Programs that do not ask for the wheel, wheels that count in lines and Shift (sideways) stay with xterm.
+    if (['none', 'x10'].includes(term.modes.mouseTrackingMode) || e.deltaMode || e.shiftKey || !height) return true;
+    if (rest * e.deltaY < 0) rest = 0; // turning back answers at once
+    rest += e.deltaY / height;
+    const lines = Math.trunc(rest), at = lines && mouse.getMouseReportCoords(e, core.screenElement);
+    rest -= lines;
+    if (!at) return false;
+    const report = { col: at.col, row: at.row, x: at.x, y: at.y, button: 4, action: lines < 0 ? 0 : 1, ctrl: e.ctrlKey, alt: e.altKey, shift: false };
+    for (let i = Math.abs(lines); i > 0; i--) reports.triggerMouseEvent(report);
+    return false;
+  });
+}
+
 function createPane(id, grid) {
   const el = document.createElement('div');
   el.className = 'pane';
@@ -232,6 +254,7 @@ function createPane(id, grid) {
   term.loadAddon(fit);
   term.open(host);
   skipEmptySelection(term);
+  wheelByLine(term);
   const p = { id, term, fit, el, cwd: '' };
   panes.set(id, p);
   term.onData((d) => !p.pending && performance.now() > quietUntil && send({ t: 'in', id, d }));

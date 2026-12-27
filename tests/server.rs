@@ -232,3 +232,33 @@ async fn a_question_to_the_terminal_is_not_held() {
     c.see("where\x1b[6n").await;
     assert!(asked.elapsed().as_millis() < 500, "{:?}", asked.elapsed());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flood_does_not_disconnect_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    // More than the page is sent in the time the terminal takes to write it.
+    std::fs::write(dir.path().join("big"), "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n".repeat(125_000)).unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    let id = c.new_tab().await;
+    c.input(id, "cat big; echo end-$((1+1))\n").await;
+    c.see("end-2").await;
+    // Only the text is counted: when a terminal is full, macOS sometimes ends a line with "\r\r\n".
+    assert_eq!(c.screen.matches("9abcde\r").count(), 125_000);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_stops_reading_does_not_stop_the_program() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("big"), "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n".repeat(250_000)).unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    let id = c.new_tab().await;
+    c.input(id, "cat big; touch finished\n").await;
+    let finished = dir.path().join("finished");
+    for _ in 0..150 {
+        if finished.exists() { return }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the program is still waiting for the page");
+}

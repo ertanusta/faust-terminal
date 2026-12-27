@@ -150,6 +150,10 @@ enum Event {
 /// While output is flowing, whatever piles up in this time goes in one message. A single typed letter does not wait.
 const GATHER: Duration = Duration::from_millis(8);
 const MAX_FRAME: usize = 64 * 1024;
+/// Reads (about 1 KB each) that may wait for the page. Beyond this the program waits, as in any terminal.
+const MAX_QUEUED: usize = 256;
+/// A page that takes nothing for this long is stuck; programs go on without it.
+const PATIENCE: Duration = Duration::from_secs(1);
 
 impl Hub {
     pub fn new(config: Config) -> Arc<Hub> {
@@ -277,7 +281,9 @@ impl Hub {
         let hub = self.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 16 * 1024];
+            let mut stuck = false;
             while let Ok(n @ 1..) = reader.read(&mut buf) {
+                stuck = !hub.wait_for_page(stuck);
                 let mut inner = hub.inner.lock().unwrap();
                 let Some(pane) = inner.panes.get_mut(&id) else { break };
                 pane.scrollback.push(pane.size, &buf[..n]);
@@ -292,6 +298,17 @@ impl Hub {
             hub.close(id);
         });
         Ok(())
+    }
+
+    /// Waits until the page has caught up; false if it did not. Does not wait again while it is `stuck`.
+    fn wait_for_page(&self, stuck: bool) -> bool {
+        let full = || self.events.len() > MAX_QUEUED;
+        let started = Instant::now();
+        while full() {
+            if stuck || started.elapsed() > PATIENCE { return false }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        true
     }
 
     fn close(&self, id: u32) {
