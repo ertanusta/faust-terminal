@@ -291,6 +291,14 @@ function createPane(id, grid) {
   clickableLinks(term, id);
   const p = { id, term, fit, el, cwd: '' };
   panes.set(id, p);
+  // Shift+Enter: Esc and Enter, which Claude Code and faust.zsh take as a new line. In a full-screen program such as
+  // vim, Esc would leave insert mode; there it is Ctrl+J, a new line for both vim and Claude Code.
+  term.attachCustomKeyEventHandler((e) => {
+    if (e.key !== 'Enter' || !e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return true;
+    e.preventDefault();
+    if (e.type === 'keydown') term.input(term.buffer.active.type === 'alternate' ? '\n' : '\x1b\r');
+    return false;
+  });
   term.onData((d) => !p.pending && performance.now() > quietUntil && send({ t: 'in', id, d }));
   // Drawing past output switches to old sizes; the running program is not told about them.
   term.onResize(() => !p.pending && claimSize(p));

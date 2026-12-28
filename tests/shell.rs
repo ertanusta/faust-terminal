@@ -154,3 +154,23 @@ async fn ctrl_a_and_ctrl_e_go_to_the_ends_of_the_line() {
     c.input(id, "\x05-end\r").await;
     c.see(&format!("{START}start-middle-8-end\r\n")).await;
 }
+
+/// In vi mode the same keys would otherwise leave insert mode and run the line.
+#[tokio::test(flavor = "multi_thread")]
+async fn shift_enter_adds_a_line_without_running_it() {
+    for mode in ["-e", "-v"] {
+        let (_home, mut c, id) = zsh().await;
+        c.input(id, &format!("bindkey {mode}; echo mode-$((1+1))\r")).await;
+        c.see("mode-2").await;
+        c.see("ready> ").await;
+        c.screen.clear();
+        c.input(id, "echo one-$((1+1))\x1b\r").await;
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        c.input(id, "echo two-$((2+2))").await;
+        c.see("2))").await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!c.screen.contains("one-2"), "{mode}: {:?}", c.screen);
+        c.input(id, "\r").await;
+        c.see("one-2\r\ntwo-4\r\n").await;
+    }
+}

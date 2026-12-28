@@ -19,6 +19,16 @@ precmd_functions=(_faust_output_end $precmd_functions)
 # ⌘⌫ (Ctrl+U) deletes only what is left of the cursor, as on a Mac. If you have bound this key yourself, it is left alone.
 [[ $(bindkey '^U') == *' kill-whole-line' ]] && bindkey '^U' backward-kill-line
 
+# Shift+Enter arrives as Esc and Enter (Ctrl+J if typed while a command runs) and adds a line without running it.
+_faust_newline() { LBUFFER+=$'\n' }
+zle -N _faust_newline
+for _faust_map in emacs viins vicmd; do
+  for _faust_key in '^[^M' '^[^J'; do
+    [[ $(bindkey -M $_faust_map $_faust_key) == *' '(self-insert-unmeta|undefined-key) ]] && bindkey -M $_faust_map $_faust_key _faust_newline
+  done
+done
+unset _faust_map _faust_key
+
 # Enlarge macOS's small default history and let panes share new commands.
 if (( HISTSIZE == 2000 && SAVEHIST == 1000 )); then HISTSIZE=50000; SAVEHIST=50000; fi
 setopt inc_append_history

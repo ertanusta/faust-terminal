@@ -46,6 +46,7 @@ Move the mouse to the notch, or press <kbd>⌥ ⇧ Space</kbd>, and your termina
 | <kbd>⌘ S</kbd>, <kbd>⌘ W</kbd> in an open file | Save it, close it |
 | <kbd>⌘ C</kbd> <kbd>⌘ V</kbd> | Copy, paste |
 | <kbd>⌘ ⇧ C</kbd> | Copy the last output |
+| <kbd>⇧ ↩</kbd> | New line without running or sending, in the shell and in Claude Code |
 | <kbd>→</kbd> | Accept the faded suggestion |
 | <kbd>Tab</kbd> | Completion menu |
 | `# question` <kbd>↩</kbd> | Turn a question into a command |
