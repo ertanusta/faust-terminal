@@ -421,6 +421,7 @@ pub async fn serve(hub: Arc<Hub>, addr: SocketAddr) -> std::io::Result<Listener>
         .route("/xterm.js", get(|| async { asset("text/javascript", include_str!("../ui/vendor/xterm.js")) }))
         .route("/xterm.css", get(|| async { asset("text/css", include_str!("../ui/vendor/xterm.css")) }))
         .route("/addon-fit.js", get(|| async { asset("text/javascript", include_str!("../ui/vendor/addon-fit.js")) }))
+        .route("/addon-web-links.js", get(|| async { asset("text/javascript", include_str!("../ui/vendor/addon-web-links.js")) }))
         .route("/mefisto.txt", get(|| async { asset("text/plain", crate::sprite::SHEET) }))
         .route("/ws", get(upgrade))
         .with_state(hub);

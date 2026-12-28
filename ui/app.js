@@ -241,6 +241,30 @@ function wheelByLine(term) {
   });
 }
 
+// A click on a web address opens it in the browser. Programs can also put a link behind other text (OSC 8).
+function openLink(e, url) {
+  if (e.button || !/^https?:/i.test(url)) return;
+  if (native) post('open ' + url);
+  else window.open(url, '_blank', 'noopener');
+}
+function clickableLinks(term, id) {
+  let over = false;
+  const hover = (_, url) => { over = true; term.element.title = url; };
+  const leave = () => { over = false; term.element.title = ''; };
+  // Dragging over an address selects it instead of opening it.
+  const activate = (e, url) => term.hasSelection() || openLink(e, url);
+  term.options.linkHandler = { activate, hover, leave };
+  term.loadAddon(new WebLinksAddon.WebLinksAddon(activate, { hover, leave }));
+  // Programs that follow the mouse, such as Claude Code in full screen, are not told about this click;
+  // otherwise they could open the link a second time. xterm's own link code has already seen it here.
+  term.element.querySelector('.xterm-screen').addEventListener('mousedown', (e) => {
+    if (!over || e.button || term.modes.mouseTrackingMode === 'none') return;
+    e.preventDefault();
+    e.stopPropagation();
+    focus(id);
+  });
+}
+
 function createPane(id, grid) {
   const el = document.createElement('div');
   el.className = 'pane';
@@ -257,6 +281,7 @@ function createPane(id, grid) {
   term.open(host);
   skipEmptySelection(term);
   wheelByLine(term);
+  clickableLinks(term, id);
   const p = { id, term, fit, el, cwd: '' };
   panes.set(id, p);
   term.onData((d) => !p.pending && performance.now() > quietUntil && send({ t: 'in', id, d }));

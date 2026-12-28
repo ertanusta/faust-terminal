@@ -4,7 +4,7 @@ use faust::{
     auth,
     blur::{self, Blur, Next},
     bubble::Bubble,
-    config,
+    config, links,
     notch::{hot_zone, panel_frame, Dwell, Rect},
     reveal::{Reveal, CLOSE},
     server::{serve, Config, Hub, Shell},
@@ -141,6 +141,11 @@ fn main() -> anyhow::Result<()> {
                 let clipboard = NSPasteboard::generalPasteboard();
                 clipboard.clearContents();
                 clipboard.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString });
+                return;
+            }
+            if let Some(url) = request.body().strip_prefix("open ") {
+                // The panel would cover the browser.
+                if links::open(url) { let _ = proxy.send_event(Message::Hide); }
                 return;
             }
             let message = match request.body().as_str() {

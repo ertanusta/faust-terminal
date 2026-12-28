@@ -20,6 +20,7 @@ Move the mouse to the notch, or press <kbd>⌥ ⇧ Space</kbd>, and your termina
 - **Notch alerts.** When Faust is hidden and a session needs you, you hear about it at the notch.
 - **Themes.** Seven dark and one light, for the window and the terminals. Claude Code can [follow along](#themes).
 - **Copy the last output.** <kbd>⌘ ⇧ C</kbd> copies [Claude's last reply or the last command's output](#copy-the-last-output), with nothing to select.
+- **Open links.** Click a web address in the terminal and it opens in your browser.
 - **Small.** Written in Rust with the WebKit that comes with macOS. About 100 MB with one terminal open, WebKit's processes included.
 
 ## Shortcuts
