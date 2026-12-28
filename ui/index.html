@@ -31,6 +31,17 @@
       <section id="tree"><div id="tree-head"><span id="root-name"></span><button id="b-hidden" title="Show hidden files">.*</button></div><div id="files"></div></section>
     </aside>
     <div id="grids"></div>
+    <section id="file" aria-label="Open file" hidden>
+      <div id="f-head">
+        <span id="f-name"></span><small id="f-locked"></small>
+        <button id="f-format"></button>
+        <button id="f-browse" class="native" title="Show in the browser">Browser</button>
+        <button id="f-save" title="Save (⌘S)">Save</button>
+        <button id="f-close" title="Close (⌘W)" aria-label="Close">✕</button>
+      </div>
+      <div id="f-changed" role="alert" hidden><span>This file changed on disk.</span><button id="f-theirs">Load it, drop mine</button><button id="f-mine">Save mine over it</button></div>
+      <article id="f-view" tabindex="0" hidden></article>
+    </section>
     <div id="agents"><div id="tiles"></div><p id="calm"></p><div id="rest"></div></div>
   </main>
   <div id="settings" role="dialog" aria-label="Settings" hidden>
@@ -43,5 +54,6 @@
 <script src="/addon-fit.js"></script>
 <script src="/addon-web-links.js"></script>
 <script src="/app.js"></script>
+<script src="/file.js"></script>
 </body>
 </html>

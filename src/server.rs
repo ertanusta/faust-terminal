@@ -1,5 +1,5 @@
 //! The server that keeps the terminals alive; the window connects to it.
-use crate::{auth, config, files, hold::{add, Frame, Hold}, sessions::{self, Session, Tracker}, usage::{Meter, Usage}, workspace::Workspace};
+use crate::{auth, config, editor::{self, Saved}, files, hold::{add, Frame, Hold}, sessions::{self, Session, Tracker}, usage::{Meter, Usage}, workspace::Workspace};
 use anyhow::{anyhow, Context};
 use axum::{
     extract::{ws::{Message, WebSocket, WebSocketUpgrade}, State},
@@ -132,6 +132,11 @@ enum Command {
     Activate { tab: u32 },
     Rename { tab: u32, name: String },
     Ls { path: PathBuf },
+    /// A file to show; with `stamp`, only if it has changed since.
+    Open { path: PathBuf, stamp: Option<String> },
+    /// Without `stamp` it is saved even if another program changed the file.
+    Save { path: PathBuf, text: String, crlf: bool, stamp: Option<String> },
+    Markdown { path: PathBuf, text: String },
     /// Claude's last reply in a pane, for copying.
     Last { id: u32 },
     Claude { on: bool },
@@ -380,6 +385,22 @@ impl Hub {
                 let entries = files::list_dir(&path)?;
                 return Ok(Some(json!({"t": "ls", "path": path, "entries": entries})));
             }
+            Command::Open { path, stamp } => {
+                let file = editor::open(&path).with_context(|| format!("Could not open {}", name(&path)))?;
+                if stamp.as_ref() == Some(&file.stamp) { return Ok(None) }
+                return Ok(Some(json!({"t": "file", "path": path, "file": file})));
+            }
+            Command::Save { path, text, crlf, stamp } => {
+                // Always answered with the path, so the page knows the save is over.
+                return Ok(Some(match editor::save(&path, &text, crlf, stamp.as_deref()) {
+                    Ok(Saved::Done(stamp)) => json!({"t": "saved", "path": path, "stamp": stamp}),
+                    Ok(Saved::Changed) => json!({"t": "saved", "path": path, "changed": true}),
+                    Err(e) => json!({"t": "saved", "path": path, "error": format!("Could not save {}: {e}", name(&path))}),
+                }));
+            }
+            Command::Markdown { path, text } => {
+                return Ok(Some(json!({"t": "markdown", "path": path, "html": editor::markdown(&text)})));
+            }
             Command::Last { id } => {
                 // Looked up here, because the watcher may be off.
                 let tty = self.inner.lock().unwrap().panes.get(&id).and_then(|p| p.tty);
@@ -404,6 +425,8 @@ impl Hub {
     }
 }
 
+fn name(path: &Path) -> String { path.file_name().unwrap_or_default().to_string_lossy().into_owned() }
+
 pub struct Listener {
     pub addr: SocketAddr,
     pub task: tokio::task::JoinHandle<()>,
@@ -417,6 +440,7 @@ pub async fn serve(hub: Arc<Hub>, addr: SocketAddr) -> std::io::Result<Listener>
     let app = Router::new()
         .route("/", get(|| async { asset("text/html", include_str!("../ui/index.html")) }))
         .route("/app.js", get(|| async { asset("text/javascript", include_str!("../ui/app.js")) }))
+        .route("/file.js", get(|| async { asset("text/javascript", include_str!("../ui/file.js")) }))
         .route("/style.css", get(|| async { asset("text/css", include_str!("../ui/style.css")) }))
         .route("/xterm.js", get(|| async { asset("text/javascript", include_str!("../ui/vendor/xterm.js")) }))
         .route("/xterm.css", get(|| async { asset("text/css", include_str!("../ui/vendor/xterm.css")) }))
@@ -521,7 +545,7 @@ async fn client(mut socket: WebSocket, hub: Arc<Hub>) {
                     Ok(command) => hub.run(command).await,
                     Err(e) => Err(e.into()),
                 };
-                let reply = reply.unwrap_or_else(|e| Some(json!({"t": "error", "msg": e.to_string()})));
+                let reply = reply.unwrap_or_else(|e| Some(json!({"t": "error", "msg": format!("{e:#}")})));
                 if let Some(reply) = reply {
                     if socket.send(Message::text(reply.to_string())).await.is_err() { return }
                 }

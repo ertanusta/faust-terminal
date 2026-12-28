@@ -3,6 +3,7 @@ pub mod auth;
 pub mod blur;
 pub mod bubble;
 pub mod config;
+pub mod editor;
 pub mod files;
 pub mod hold;
 pub mod links;

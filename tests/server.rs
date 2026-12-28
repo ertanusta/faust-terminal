@@ -287,3 +287,27 @@ async fn a_page_that_stops_reading_does_not_stop_the_program() {
     }
     panic!("the program is still waiting for the page");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_is_opened_saved_and_guarded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.md");
+    std::fs::write(&path, "# One").unwrap();
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    c.send(json!({"t":"open","path":path})).await;
+    let file = c.until("file").await["file"].clone();
+    assert_eq!(file["text"], "# One");
+    // Nothing is sent for an unchanged file: the next answer belongs to the next question.
+    c.send(json!({"t":"open","path":path,"stamp":file["stamp"]})).await;
+    c.send(json!({"t":"markdown","path":path,"text":"# Two"})).await;
+    let mut answer = c.next().await.unwrap();
+    while answer["t"] == "state" || answer["t"] == "claude" { answer = c.next().await.unwrap(); }
+    assert_eq!(answer, json!({"t":"markdown","path":path,"html":"<h1>Two</h1>\n"}));
+
+    c.send(json!({"t":"save","path":path,"text":"mine","crlf":false,"stamp":file["stamp"]})).await;
+    assert!(c.until("saved").await["stamp"].is_string());
+    c.send(json!({"t":"save","path":path,"text":"late","crlf":false,"stamp":file["stamp"]})).await;
+    assert_eq!(c.until("saved").await["changed"], true);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine");
+}

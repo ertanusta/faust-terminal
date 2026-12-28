@@ -13,13 +13,14 @@ Move the mouse to the notch, or press <kbd>⌥ ⇧ Space</kbd>, and your termina
 ## What it does
 
 - **Tabs and a grid.** Up to six terminals side by side in each tab.
-- **File tree.** Follows the directory you are in. Click a file to type its path, double-click a folder to type `cd` to it.
+- **File tree.** Follows the directory you are in. Click a file to open it, <kbd>⌘</kbd>-click to type its path, double-click a folder to type `cd` to it.
 - **Suggestions from your history.** They appear faded as you type; press <kbd>→</kbd> to accept.
 - **Your own zsh.** Your `.zshrc`, aliases and prompt work as they are.
 - **Agent page.** Every Claude Code session you run in Faust, live and side by side.
 - **Notch alerts.** When Faust is hidden and a session needs you, you hear about it at the notch.
 - **Themes.** Seven dark and one light, for the window and the terminals. Claude Code can [follow along](#themes).
 - **Copy the last output.** <kbd>⌘ ⇧ C</kbd> copies [Claude's last reply or the last command's output](#copy-the-last-output), with nothing to select.
+- **Read and edit files.** Click a file in the tree and it [opens next to the terminal](#files), Markdown also formatted.
 - **Open links.** Click a web address in the terminal and it opens in your browser.
 - **Small.** Written in Rust with the WebKit that comes with macOS. About 100 MB with one terminal open, WebKit's processes included.
 
@@ -42,6 +43,7 @@ Move the mouse to the notch, or press <kbd>⌥ ⇧ Space</kbd>, and your termina
 | <kbd>⌘ ←</kbd> <kbd>⌘ →</kbd> | Go to the start or end of the line |
 | <kbd>⌘ ⌫</kbd> | Delete everything left of the cursor |
 | <kbd>⌘ S</kbd> or <kbd>⌘ ,</kbd> | Settings |
+| <kbd>⌘ S</kbd>, <kbd>⌘ W</kbd> in an open file | Save it, close it |
 | <kbd>⌘ C</kbd> <kbd>⌘ V</kbd> | Copy, paste |
 | <kbd>⌘ ⇧ C</kbd> | Copy the last output |
 | <kbd>→</kbd> | Accept the faded suggestion |
@@ -56,6 +58,15 @@ Press <kbd>⌘⇧C</kbd> and the last output of the selected terminal is on the 
 
 - **In Claude Code** it is Claude's last reply as Markdown, without the line breaks and borders of the screen. Faust reads it from the session's own record in `~/.claude/projects`.
 - **In the shell** it is the output of the last command, or what a running command has written so far. Only what is still in the terminal's history (2000 lines) can be copied.
+
+## Files
+
+Click a file in the tree to open it next to the terminal. <kbd>⌘</kbd>-click types its path in the terminal instead.
+
+- **Markdown** opens formatted; **Raw** shows the text for editing. HTML in it is shown as text and images are not loaded.
+- **HTML** opens as source, and **Browser** shows the saved page in your browser.
+- If another program, such as Claude Code, changed the file while you were editing, Faust asks before saving over it. Without unsaved changes, the new version is loaded when you return to the file.
+- One file is open at a time, as UTF-8 text. Of a file over 2 MB only the beginning is shown, read only.
 
 ## Agent page
 

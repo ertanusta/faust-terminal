@@ -91,7 +91,8 @@ function remember() {
   localStorage.setItem('faust-ui', JSON.stringify({ focused, showHidden, noTree, full, expanded: [...expanded] }));
 }
 
-const send = (m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
+// False if there is no connection.
+const send = (m) => ws?.readyState === 1 && (ws.send(JSON.stringify(m)), true);
 const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 // A file name can hold control characters such as a newline; typed raw, they would run as a command.
 const control = /[\x00-\x1f\x7f-\x9f]/g;
@@ -116,6 +117,7 @@ function connect() {
     if (localStorage.getItem('faust-theme')) sendTheme();
   };
   ws.onclose = () => {
+    if (file) file.saving = false; // its answer will not come
     note('Connection lost, retrying…');
     setTimeout(connect, 1200);
   };
@@ -126,6 +128,9 @@ function connect() {
     else if (m.t === 'replay') replay(m);
     else if (m.t === 'ls') onList(m);
     else if (m.t === 'last') onLast(m);
+    else if (m.t === 'file') onFile(m);
+    else if (m.t === 'saved') onSaved(m);
+    else if (m.t === 'markdown') onMarkdown(m);
     else if (m.t === 'claude') { claude = m; drawClaude(); }
     else if (m.t === 'error') { note(m.msg); drawSettings(); }
   };
@@ -164,6 +169,8 @@ function output(frame) {
 }
 
 function onState(m) {
+  // A terminal that closes elsewhere must not take the cursor out of the file you are typing in.
+  const keep = inFile() && m.active === state.active;
   const first = 'home' in m;
   if (first) home = m.home;
   const before = new Set(panes.keys());
@@ -201,7 +208,7 @@ function onState(m) {
       wantFocusNew = false;
       if (wantName) { wantName = false; startRename(state.active); }
     }
-    else if (tab && !agents && !renaming) focus(tab.panes.includes(focused) ? focused : tab.panes[0]);
+    else if (tab && !agents && !renaming) focus(tab.panes.includes(focused) ? focused : tab.panes[0], keep);
   });
 }
 
@@ -310,12 +317,13 @@ function createPane(id, grid) {
   if (el.clientWidth) fit.fit();
 }
 
-function focus(id) {
+// With `keep` the cursor stays where it is, such as in the open file.
+function focus(id, keep = false) {
   const p = panes.get(id);
   if (!p) return;
   focused = id;
   for (const other of panes.values()) other.el.classList.toggle('focus', other === p);
-  p.term.focus();
+  if (!keep) p.term.focus();
   showTree(p.cwd || home);
   drawTabs();
   remember();
@@ -500,13 +508,13 @@ function drawTree() {
     b.className = 'row ' + (r.dir ? 'dir' : 'file');
     b.style.paddingLeft = 10 + r.depth * 13 + 'px';
     b.textContent = text;
-    b.title = r.dir ? 'Click: open/close · Double-click: type cd' : 'Click: type the path in the terminal';
+    b.title = r.dir ? 'Click: open/close · Double-click: type cd' : 'Click: open · ⌘-click: type the path in the terminal';
   });
 }
 $('#files').onclick = (e) => {
   const r = treeRows[[...$('#files').children].indexOf(e.target.closest('.row'))];
   if (!r) return;
-  if (!r.dir) return type(quote(r.path) + ' ');
+  if (!r.dir) return e.metaKey ? type(quote(r.path) + ' ') : openFile(r.path);
   if (e.detail === 2) return type('cd ' + quote(r.path));
   if (expanded.has(r.path)) expanded.delete(r.path);
   else { expanded.add(r.path); send({ t: 'ls', path: r.path }); }
@@ -777,10 +785,14 @@ function toggleTree() {
   showTree(treeRoot);
   requestAnimationFrame(fitActive);
 }
+function applyFont() {
+  document.documentElement.style.setProperty('--font', fontSize + 'px');
+  for (const p of panes.values()) p.term.options.fontSize = fontSize;
+}
 function zoom(step) {
   fontSize = Math.max(9, Math.min(24, fontSize + step));
   localStorage.setItem('faust-font', fontSize);
-  for (const p of panes.values()) p.term.options.fontSize = fontSize;
+  applyFont();
   fitActive();
 }
 
@@ -795,7 +807,7 @@ $('#b-hidden').onclick = () => {
 $('#b-tab').onclick = newTab;
 $('#b-split').onclick = split;
 $('#b-full').onclick = toggleFull;
-$('#b-quit').onclick = () => twice('q', 'This closes every terminal. Press again.', () => post('quit'));
+$('#b-quit').onclick = () => twice('q', dirty() ? 'The open file is not saved. Press again to quit.' : 'This closes every terminal. Press again.', () => post('quit'));
 
 window.addEventListener('keydown', (e) => {
   post('engaged');
@@ -813,6 +825,7 @@ window.addEventListener('keydown', (e) => {
     '+': () => zoom(1), '=': () => zoom(1), '-': () => zoom(-1),
   };
   let action = actions[k];
+  if (inFile()) action = { s: () => saveFile(), w: closeFile }[k] || action;
   // xterm does not handle ⌘⌫, ⌘← and ⌘→. Text fields such as the name box keep the browser's own editing.
   const edit = { backspace: '\x15', arrowleft: '\x01', arrowright: '\x05' }[k];
   if (edit && e.target.matches?.('.xterm-helper-textarea')) action = () => send({ t: 'in', id: focused, d: edit });
@@ -840,14 +853,16 @@ window.faust = {
       if (claude.on && (toAgents || agents || claude.sessions.some((s) => s.status === 'waiting'))) return openAgents();
       claimActive();
       drawClaude();
-      if (!renaming) focus(focused);
+      if (!renaming) focus(focused, inFile());
+      refreshFile();
     });
   },
   close() { document.body.classList.remove('open'); animate(); tellShown(); },
 };
 
 applyTheme();
-connect();
+applyFont();
+// Both use functions from file.js, which is read after this script.
+addEventListener('DOMContentLoaded', () => { connect(); post('ready'); });
 loadSheet();
 applyFull();
-post('ready');

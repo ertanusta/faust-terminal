@@ -148,6 +148,10 @@ fn main() -> anyhow::Result<()> {
                 if links::open(url) { let _ = proxy.send_event(Message::Hide); }
                 return;
             }
+            if let Some(path) = request.body().strip_prefix("browse ") {
+                if links::browse(path.as_ref()) { let _ = proxy.send_event(Message::Hide); }
+                return;
+            }
             let message = match request.body().as_str() {
                 "ready" => Message::Ready,
                 "engaged" => Message::Engaged,
@@ -168,10 +172,12 @@ fn main() -> anyhow::Result<()> {
         NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary,
     );
 
-    // Copy and paste shortcuts work in the webview only if there is an Edit menu.
+    // Undo, copy and paste shortcuts work in the webview only if there is an Edit menu.
     let menu = Menu::new();
     let edit = Submenu::new("Edit", true);
     edit.append_items(&[
+        &PredefinedMenuItem::undo(None),
+        &PredefinedMenuItem::redo(None),
         &PredefinedMenuItem::copy(None),
         &PredefinedMenuItem::paste(None),
         &PredefinedMenuItem::cut(None),
