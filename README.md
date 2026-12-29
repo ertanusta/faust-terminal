@@ -133,3 +133,7 @@ To publish a version, raise `version` in `Cargo.toml`, commit, and run `./script
 ## Credits
 
 The terminal view is [xterm.js](https://github.com/xtermjs/xterm.js) (MIT, see `ui/vendor/LICENSE`).
+
+## License
+
+[MIT](LICENSE)
