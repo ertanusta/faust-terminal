@@ -100,6 +100,15 @@ impl Speaker {
         }
     }
 
+    /// Whether a reply is being read right now.
+    pub fn speaking(&self) -> bool {
+        let Some(pid) = std::fs::read_to_string(self.dir.join("pid")).ok().and_then(|p| p.parse::<i32>().ok()) else { return false };
+        let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        let n = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+        // The number may belong to another program by now.
+        n > 0 && Path::new(&*String::from_utf8_lossy(&path[..n as usize])) == self.say
+    }
+
     fn speak(&self, text: &str) -> anyhow::Result<()> {
         self.hush();
         if text.is_empty() { return Ok(()) }
@@ -227,6 +236,21 @@ mod tests {
         assert_eq!(shorten("Hepsi sığar. Tamam?", 100), "Hepsi sığar. Tamam?");
         assert_eq!(shorten("çok uzun tek cümle", 3), "çok");
         assert_eq!(shorten("", 10), "");
+    }
+
+    #[test]
+    fn knows_whether_it_is_speaking() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Speaker { dir: d.path().into(), settings: d.path().join("config.toml"), say: "/bin/sleep".into() };
+        assert!(!s.speaking());
+        let mut child = Command::new("/bin/sleep").arg("20").spawn().unwrap();
+        s.write("pid", &child.id().to_string()).unwrap();
+        assert!(s.speaking());
+        assert!(!Speaker { say: "/usr/bin/say".into(), ..s }.speaking());
+        let s = Speaker { dir: d.path().into(), settings: d.path().join("config.toml"), say: "/bin/sleep".into() };
+        s.hush();
+        child.wait().unwrap();
+        assert!(!s.speaking());
     }
 
     #[test]

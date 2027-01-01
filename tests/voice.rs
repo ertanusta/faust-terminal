@@ -82,6 +82,57 @@ async fn dictation_is_started_ended_and_taken_back() {
     c.see("<0d><20><20><1b>").await;
 }
 
+/// Changes what the session's file says it is doing.
+fn becomes(dir: &Path, from: &str, to: &str) {
+    let file = dir.join(".claude/sessions/1.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains(from));
+    std::fs::write(file, text.replace(from, to)).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_that_comes_up_during_dictation_is_not_answered() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut c, hub, pane) = session(dir.path(), "busy").await;
+    for end in [|h: &Arc<Hub>, id| h.finish_dictation(id, true), |h: &Arc<Hub>, id| h.cancel_dictation(id), |h: &Arc<Hub>, id| h.undo_dictate(id)] {
+        c.screen.clear();
+        let id = hub.dictate().unwrap();
+        c.see("<20>").await;
+        becomes(dir.path(), "busy", "waiting");
+        end(&hub, id);
+        becomes(dir.path(), "waiting", "busy");
+        c.input(pane, "\r").await;
+        c.see("<0d>").await;
+        assert_eq!(c.screen, "<20><0d>");
+    }
+}
+
+/// Ctrl+Z: Claude Code is still there, but the shell gets the keys.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_typed_while_claude_is_suspended() {
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = dir.path().join(".claude/sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let (addr, hub) = start_hub(Shell { program: "/bin/zsh".into(), args: vec!["-f".into(), "-i".into()], env: vec![] }, dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    let pane = c.new_tab().await;
+    c.send(json!({"t":"focus","id":pane})).await;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+    c.input(pane, &format!(
+        "sh -c 'echo \"{{\\\"pid\\\":$$,\\\"sessionId\\\":\\\"s1\\\",\\\"status\\\":\\\"idle\\\",\\\"startedAt\\\":{now}}}\" > {}/1.json; echo rea\"\"dy; exec sleep 60'\r", sessions.display(),
+    )).await;
+    c.see("ready\r\n").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(hub.can_listen());
+    c.input(pane, "\x1a").await;
+    c.see("suspended").await;
+    assert!(!hub.can_listen() && !hub.say("touch ran") && hub.dictate().is_none() && !hub.interrupt());
+    c.input(pane, "fg\r").await;
+    c.see("continued").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(hub.can_listen());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plain_shell_is_never_typed_into() {
     let dir = tempfile::tempdir().unwrap();

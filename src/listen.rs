@@ -1,6 +1,8 @@
 //! Hears through the microphone with the speech recognition built into macOS.
 //!
 //! Recognition runs on this Mac only; if the language is not available offline, it does not start.
+use objc2_core_foundation::{CFBoolean, CFString, CFType};
+use objc2_core_graphics::CGSessionCopyCurrentDictionary;
 use crate::voice::Script;
 use block2::RcBlock;
 use objc2::{rc::Retained, runtime::{AnyClass, Bool}, AnyThread};
@@ -140,6 +142,16 @@ impl Listener {
         if text.is_empty() && (age > RENEW_MS || (over && age > RETRY_MS)) { self.renew() }
         text
     }
+}
+
+/// The screen is locked, or another user is at the Mac. Faust must not listen then: anyone in the room
+/// could give Claude Code orders.
+pub fn locked() -> bool {
+    let Some(session) = CGSessionCopyCurrentDictionary() else { return true };
+    // The keys are strings.
+    let session = unsafe { session.cast_unchecked::<CFString, CFType>() };
+    let flag = |key: &'static str| session.get(&CFString::from_static_str(key)).and_then(|v| v.downcast::<CFBoolean>().ok()).map(|b| b.as_bool());
+    flag("CGSSessionScreenIsLocked") == Some(true) || flag("kCGSSessionOnConsoleKey") == Some(false)
 }
 
 impl Drop for Listener {

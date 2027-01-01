@@ -49,10 +49,17 @@ pub struct Session {
     /// The Claude folder it is in.
     #[serde(skip)]
     pub(crate) claude_dir: PathBuf,
+    #[serde(skip)]
+    pub(crate) foreground: bool,
 }
 
 #[derive(Clone, Copy)]
-pub struct Process { pub started_ms: u64, pub tty: u32 }
+pub struct Process {
+    pub started_ms: u64,
+    pub tty: u32,
+    /// It gets the keys typed in its terminal; not so while it is suspended with Ctrl+Z.
+    pub foreground: bool,
+}
 
 pub fn process(pid: i32) -> Option<Process> {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
@@ -61,6 +68,7 @@ pub fn process(pid: i32) -> Option<Process> {
     (read == size).then_some(Process {
         started_ms: info.pbi_start_tvsec * 1000 + info.pbi_start_tvusec / 1000,
         tty: info.e_tdev,
+        foreground: info.pbi_pgid == info.e_tpgid,
     })
 }
 
@@ -108,6 +116,7 @@ impl Tracker {
                 cwd: r.cwd,
                 started_at: r.started_at,
                 claude_dir: dir.clone(),
+                foreground: p.foreground,
             });
         }
         // Keep the order fixed so the rows do not move around.
@@ -180,7 +189,7 @@ mod tests {
         let t = Tracker::new(vec!["/missing".into(), d.path().into()]);
         (d, t)
     }
-    fn alive(_: i32) -> Option<Process> { Some(Process { started_ms: 900, tty: 7 }) }
+    fn alive(_: i32) -> Option<Process> { Some(Process { started_ms: 900, tty: 7, foreground: true }) }
 
     #[test]
     fn maps_status_and_finds_the_pane_by_terminal() {
@@ -208,7 +217,7 @@ mod tests {
             ("sessions/3.json", "{half"),
             ("sessions/3.abc.key", r#"{"pid":3,"sessionId":"key","startedAt":1000}"#),
         ]);
-        let s = t.scan(&[(1, 0)], |pid| (pid != 1).then_some(Process { started_ms: 90_000, tty: 0 }));
+        let s = t.scan(&[(1, 0)], |pid| (pid != 1).then_some(Process { started_ms: 90_000, tty: 0, foreground: true }));
         assert_eq!(s, []);
         assert_eq!(Tracker::new(vec!["/missing".into()]).scan(&[(1, 7)], alive), []);
     }

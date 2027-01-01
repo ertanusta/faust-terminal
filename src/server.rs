@@ -244,8 +244,15 @@ impl Hub {
     /// The Claude session in the pane the user is in, if keys may be sent to it. Never while it is
     /// asking something: a space or Enter there could approve a command.
     fn listener(&self) -> Option<Session> {
-        let (id, tty) = { let inner = self.inner.lock().unwrap(); (inner.focused, inner.panes.get(&inner.focused)?.tty?) };
-        let session = Tracker::new(self.claude_dirs()).scan(&[(id, tty)], sessions::process).pop()?;
+        let id = self.inner.lock().unwrap().focused;
+        self.listener_in(id)
+    }
+
+    /// The same for a given pane. Asked again before every key, because it may have changed.
+    fn listener_in(&self, id: u32) -> Option<Session> {
+        let tty = self.inner.lock().unwrap().panes.get(&id)?.tty?;
+        // While Claude is suspended the keys would go to the shell, which would run what was said.
+        let session = Tracker::new(self.claude_dirs()).scan(&[(id, tty)], sessions::process).into_iter().find(|s| s.foreground)?;
         (session.status != "waiting").then_some(session)
     }
 
@@ -267,30 +274,31 @@ impl Hub {
 
     /// The dictation did not start, so the space was typed: removes it.
     pub fn undo_dictate(&self, id: u32) {
-        if self.watching(id) { self.key(id, b"\x7f") }
+        self.end_dictation(id, b"\x7f");
     }
 
     /// Ends a dictation that is being recorded. `short`: Claude Code leaves the text in the prompt, so
     /// it is sent from here once it has been written.
     pub fn finish_dictation(self: &Arc<Self>, id: u32, short: bool) {
-        if !self.watching(id) { return }
-        self.key(id, b" ");
-        if short {
+        if self.end_dictation(id, b" ") && short {
             let hub = self.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(1500));
                 // Checked again: a question may have come up in the meantime.
-                if hub.listener().is_some_and(|s| s.pane == id) { hub.key(id, b"\r") }
+                if hub.listener_in(id).is_some() { hub.key(id, b"\r") }
             });
         }
     }
 
-    pub fn cancel_dictation(&self, id: u32) {
-        if self.watching(id) { self.key(id, b"\x1b") }
-    }
+    pub fn cancel_dictation(&self, id: u32) { self.end_dictation(id, b"\x1b"); }
 
-    fn watching(&self, id: u32) -> bool {
-        self.inner.lock().unwrap().panes.get(&id).is_some_and(|p| p.watched.is_some())
+    /// Presses the key unless the user took over, or Claude has asked something since: there the key
+    /// would answer it. The recording then ends by itself.
+    fn end_dictation(&self, id: u32, key: &[u8]) -> bool {
+        let ours = self.inner.lock().unwrap().panes.get_mut(&id).is_some_and(|p| p.watched.take().is_some());
+        let press = ours && self.listener_in(id).is_some();
+        if press { self.key(id, key) }
+        press
     }
 
     fn key(&self, id: u32, bytes: &[u8]) {
@@ -314,7 +322,7 @@ impl Hub {
             std::thread::spawn(move || {
                 // Right after a paste, Enter would count as part of it.
                 std::thread::sleep(Duration::from_millis(200));
-                if hub.listener().is_some_and(|s| s.pane == id) { hub.key(id, b"\r") }
+                if hub.listener_in(id).is_some() { hub.key(id, b"\r") }
             });
         }
         true

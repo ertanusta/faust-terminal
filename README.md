@@ -97,6 +97,8 @@ Talk to Claude Code without touching the keyboard. Turn it on in the settings or
 
 It goes to the terminal you were last in, and only if Claude Code is running there. Nothing is sent while Claude is asking something: approve with the keyboard. If you have unsent text in the prompt, what you say is added to it and not sent.
 
+While a reply is being read aloud, the name only stops the reading; say it again for a request. Faust does not listen while the screen is locked.
+
 Faust listens for its name on this Mac only. Claude Code's dictation sends the recording to Anthropic.
 
 ### Replies read aloud

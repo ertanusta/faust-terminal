@@ -278,6 +278,7 @@ fn main() -> anyhow::Result<()> {
     let (mut changes, mut was_shown) = (0, false);
     let mut voice: Option<Conversation> = None;
     let mut asking = false;
+    let (mut locked, mut lock_checked) = (false, Instant::now());
     event_loop.run(move |event, target, flow| {
         let _keep = (&hotkeys, &runtime);
         *flow = ControlFlow::WaitUntil(Instant::now() + if lively { TICK } else { REST });
@@ -369,8 +370,12 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 let latest = hub.changes();
-                if latest != changes || asking {
-                    if !hub.voice() {
+                let was_locked = locked;
+                if (voice.is_some() || asking || locked) && lock_checked.elapsed() > Duration::from_millis(500) {
+                    (locked, lock_checked) = (listen::locked(), Instant::now());
+                }
+                if latest != changes || asking || locked || was_locked {
+                    if !hub.voice() || locked {
                         voice = None;
                     } else if voice.is_none() && !asking {
                         asking = true;

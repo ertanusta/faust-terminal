@@ -1,11 +1,13 @@
 //! Voice: connects what is heard to the Claude Code session in the pane the user is in.
-use crate::{listen::Listener, server::Hub, voice::{Act, Talk}};
+use crate::{listen::Listener, server::Hub, voice::{after_name, Act, Talk}};
 use objc2_app_kit::NSSound;
 use objc2_foundation::NSString;
 use std::{sync::Arc, time::{Duration, Instant}};
 
 /// How long Claude Code may take to show that it is recording.
 const START: Duration = Duration::from_millis(1500);
+/// What the speakers said arrives as text a little later.
+const ECHO: Duration = Duration::from_millis(1500);
 const RETRY: Duration = Duration::from_secs(3);
 
 enum Dictation { None, Starting(u32, Instant), On(u32) }
@@ -17,13 +19,15 @@ pub struct Conversation {
     tried: Instant,
     talk: Talk,
     dictation: Dictation,
+    /// When a reply was last being read aloud.
+    spoke: Option<Instant>,
 }
 
 impl Conversation {
     /// Call on the main thread, after permission is given.
     pub fn start(hub: Arc<Hub>, language: &str) -> anyhow::Result<Conversation> {
         let listener = Some(Listener::start(language)?);
-        Ok(Conversation { hub, language: language.into(), listener, tried: Instant::now(), talk: Talk::default(), dictation: Dictation::None })
+        Ok(Conversation { hub, language: language.into(), listener, tried: Instant::now(), talk: Talk::default(), dictation: Dictation::None, spoke: None })
     }
 
     pub fn busy(&self) -> bool { self.talk.busy() }
@@ -40,6 +44,20 @@ impl Conversation {
         }
         let Some(listener) = &mut self.listener else { return };
         let (text, now) = (listener.text(), listener.now());
+        // The microphone hears the replies too, and a reply can contain anything, also "Hey Asistan" and an
+        // order. So while one is read the name only stops the reading; the request has to be said after it.
+        let speaking = self.hub.speaker().speaking();
+        if speaking { self.spoke = Some(Instant::now()) }
+        if speaking && !matches!(self.dictation, Dictation::None) {
+            // It would end up in the dictation.
+            self.hub.speaker().hush();
+        } else if matches!(self.dictation, Dictation::None) && self.spoke.is_some_and(|t| t.elapsed() < ECHO) {
+            let called = after_name(&text).is_some();
+            if called && speaking { self.hub.speaker().hush() }
+            if called || !speaking && !text.is_empty() { listener.renew() }
+            self.talk = Talk::default();
+            return;
+        }
         if let Dictation::Starting(pane, since) = self.dictation {
             if self.hub.recording(pane) {
                 self.dictation = Dictation::On(pane);
