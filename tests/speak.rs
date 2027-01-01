@@ -14,11 +14,22 @@ fn hook(dir: &Path, session: &str, event: &str, extra: Value) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+/// What was said since the last call. `say` is started without being waited for, so this waits for it.
 fn said(dir: &Path) -> String {
-    std::thread::sleep(Duration::from_millis(400));
-    let text = std::fs::read_to_string(dir.join("said")).unwrap_or_default();
-    let _ = std::fs::remove_file(dir.join("said"));
+    let file = dir.join("said");
+    for _ in 0..100 {
+        if std::fs::read_to_string(&file).is_ok_and(|t| t.ends_with('\n')) { break }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let _ = std::fs::remove_file(file);
     text
+}
+
+/// Whether nothing was said.
+fn silent(dir: &Path) -> bool {
+    std::thread::sleep(Duration::from_millis(400));
+    !dir.join("said").exists()
 }
 
 #[test]
@@ -31,11 +42,11 @@ fn only_the_session_that_was_turned_on_speaks() {
     let stop = |s, text| hook(d, s, "Stop", json!({"last_assistant_message": text}));
 
     assert_eq!(stop("a", "Nothing yet."), "");
-    assert_eq!(said(d), "");
+    assert!(silent(d));
     assert_eq!(serde_json::from_str::<Value>(&prompt("a", "speak on")).unwrap()["decision"], "block");
     assert_eq!(prompt("a", "speak on the new design"), "");
     assert_eq!(stop("b", "I am another session."), "");
-    assert_eq!(said(d), "");
+    assert!(silent(d));
     assert_eq!(stop("a", "Testler **geçti**, iki dosya değişti."), "");
     assert_eq!(said(d), "-v Yelda -r 200 -f - Testler geçti, iki dosya değişti.\n");
     hook(d, "a", "Notification", json!({}));
@@ -48,10 +59,10 @@ fn only_the_session_that_was_turned_on_speaks() {
 
     prompt("a", "speak off");
     stop("a", "Quiet again.");
-    assert_eq!(said(d), "");
+    assert!(silent(d));
     prompt("a", "speak on");
     hook(d, "a", "SessionEnd", json!({}));
     stop("a", "The session ended.");
-    assert_eq!(said(d), "");
+    assert!(silent(d));
     assert_eq!(hook(d, "../x", "UserPromptSubmit", json!({"prompt": "speak on"})), "");
 }
