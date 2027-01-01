@@ -1,5 +1,5 @@
 //! Voice: connects what is heard to the Claude Code session in the pane the user is in.
-use crate::{listen::Listener, server::Hub, voice::{after_name, Act, Talk}};
+use crate::{listen::Listener, server::Hub, voice::{after_name, wants_quiet, Act, Talk}};
 use objc2_app_kit::NSSound;
 use objc2_foundation::NSString;
 use std::{sync::Arc, time::{Duration, Instant}};
@@ -24,10 +24,11 @@ pub struct Conversation {
 }
 
 impl Conversation {
+    /// `patience`: the silence that ends a request (ms).
     /// Call on the main thread, after permission is given.
-    pub fn start(hub: Arc<Hub>, language: &str) -> anyhow::Result<Conversation> {
+    pub fn start(hub: Arc<Hub>, language: &str, patience: u64) -> anyhow::Result<Conversation> {
         let listener = Some(Listener::start(language)?);
-        Ok(Conversation { hub, language: language.into(), listener, tried: Instant::now(), talk: Talk::default(), dictation: Dictation::None, spoke: None })
+        Ok(Conversation { hub, language: language.into(), listener, tried: Instant::now(), talk: Talk::new(patience), dictation: Dictation::None, spoke: None })
     }
 
     pub fn busy(&self) -> bool { self.talk.busy() }
@@ -38,12 +39,13 @@ impl Conversation {
             if self.tried.elapsed() < RETRY { return }
             self.tried = Instant::now();
             self.stop_dictation();
-            self.talk = Talk::default();
+            self.talk.reset();
             self.listener = None;
             self.listener = Listener::start(&self.language).inspect_err(|e| eprintln!("Could not listen again: {e}")).ok();
         }
         let Some(listener) = &mut self.listener else { return };
         let (text, now) = (listener.text(), listener.now());
+        if listener.voice() { self.talk.voice(now) }
         // The microphone hears the replies too, and a reply can contain anything, also "Hey Asistan" and an
         // order. So while one is read the name only stops the reading; the request has to be said after it.
         let speaking = self.hub.speaker().speaking();
@@ -52,10 +54,10 @@ impl Conversation {
             // It would end up in the dictation.
             self.hub.speaker().hush();
         } else if matches!(self.dictation, Dictation::None) && self.spoke.is_some_and(|t| t.elapsed() < ECHO) {
-            let called = after_name(&text).is_some();
+            let called = if speaking { wants_quiet(&text, &self.hub.speaker().last()) } else { after_name(&text).is_some() };
             if called && speaking { self.hub.speaker().hush() }
             if called || !speaking && !text.is_empty() { listener.renew() }
-            self.talk = Talk::default();
+            self.talk.reset();
             return;
         }
         if let Dictation::Starting(pane, since) = self.dictation {
@@ -87,7 +89,7 @@ impl Conversation {
                     sound("Tink");
                 }
                 None => {
-                    self.talk = Talk::default();
+                    self.talk.reset();
                     self.no_session();
                 }
             },

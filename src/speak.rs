@@ -84,7 +84,8 @@ impl Speaker {
         })
     }
 
-    fn last(&self) -> String { std::fs::read_to_string(self.dir.join("last.txt")).unwrap_or_default() }
+    /// The last reply, as it is read.
+    pub fn last(&self) -> String { std::fs::read_to_string(self.dir.join("last.txt")).unwrap_or_default() }
 
     /// Reads the whole last reply.
     pub fn again(&self) -> anyhow::Result<()> { self.speak(&self.last()) }

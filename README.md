@@ -97,7 +97,7 @@ Talk to Claude Code without touching the keyboard. Turn it on in the settings or
 
 It goes to the terminal you were last in, and only if Claude Code is running there. Nothing is sent while Claude is asking something: approve with the keyboard. If you have unsent text in the prompt, what you say is added to it and not sent.
 
-While a reply is being read aloud, the name only stops the reading; say it again for a request. Faust does not listen while the screen is locked.
+While a reply is being read aloud, "Hey Asistan", "sus" or "yeter" only stops the reading; say the name again for a request. Over loud speakers Faust may not hear you: use the keys above, or headphones. Faust does not listen while the screen is locked.
 
 Faust listens for its name on this Mac only. Claude Code's dictation sends the recording to Anthropic.
 
@@ -108,7 +108,7 @@ Type these in Claude Code. They do not reach Claude, so they cost no tokens.
 | Type | |
 |---|---|
 | `speak on` / `speak off` | Read the replies of this session aloud, or stop doing so |
-| `speak stop` | Be quiet now |
+| `speak stop`, <kbd>Esc</kbd> or <kbd>⌥ ⇧ V</kbd> | Be quiet now |
 | `speak again` | Read the whole last reply |
 | `speak full` / `speak short` | Read whole replies, or only the beginning and the final question |
 
@@ -146,6 +146,7 @@ height = 0.68
 hotkey = "Alt+Shift+Space"
 ai_model = "haiku"   # model used by "# question"
 voice_hotkey = "Alt+Shift+V"
+voice_pause = 3.0    # seconds of silence after which what you said is sent
 reply_voice = ""     # voice for "speak on", see: say -v '?' (empty: by language)
 reply_speed = 200    # words per minute
 claude_dir = ""      # such as "~/.claude-work"; empty: ~/.claude

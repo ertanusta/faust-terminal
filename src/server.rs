@@ -588,6 +588,8 @@ impl Hub {
             Command::NewTab { cols, rows, cwd } => self.open(None, cols, rows, cwd)?,
             Command::Split { tab, cols, rows, cwd } => self.open(Some(tab), cols, rows, cwd)?,
             Command::In { id, d } => {
+                // Escape also stops the reading; the program in the terminal gets it as usual.
+                if d == "\x1b" { self.speaker().hush() }
                 if let Some(p) = self.inner.lock().unwrap().panes.get_mut(&id) {
                     p.draft = drafting(p.draft, &d);
                     // The user took over the keyboard: the dictation is no longer ours to end.

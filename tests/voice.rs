@@ -140,3 +140,20 @@ async fn a_plain_shell_is_never_typed_into() {
     std::fs::remove_file(dir.path().join(".claude/sessions/1.json")).unwrap();
     assert!(!hub.say("rm -rf") && hub.dictate().is_none());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn escape_stops_the_reading_and_still_reaches_the_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut c, _hub, pane) = session(dir.path(), "idle").await;
+    // Looks like the running `say` to Faust.
+    let mut say = std::process::Command::new("/bin/sh").args(["-c", "read x; : /usr/bin/say"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    std::fs::create_dir_all(dir.path().join("speak")).unwrap();
+    std::fs::write(dir.path().join("speak/pid"), say.id().to_string()).unwrap();
+    c.input(pane, "a").await;
+    c.see("<61>").await;
+    assert!(say.try_wait().unwrap().is_none());
+    c.input(pane, "\x1b").await;
+    c.see("<61><1b>").await;
+    use std::os::unix::process::ExitStatusExt;
+    assert_eq!(say.wait().unwrap().signal(), Some(15));
+}

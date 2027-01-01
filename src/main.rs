@@ -299,6 +299,8 @@ fn main() -> anyhow::Result<()> {
                 (show, hide) = (!shown, shown);
                 engaged = true;
             }
+            // The key for voice is the one at hand when the reading should stop.
+            Event::UserEvent(Message::VoiceHotkey) if hub.speaker().speaking() => hub.speaker().hush(),
             Event::UserEvent(Message::VoiceHotkey) => {
                 let on = !hub.voice();
                 hub.set_voice(on);
@@ -309,7 +311,7 @@ fn main() -> anyhow::Result<()> {
                 let started = if !allowed {
                     Err(anyhow::anyhow!("Allow Faust under Microphone and Speech Recognition in System Settings → Privacy & Security."))
                 } else if hub.voice() {
-                    Conversation::start(hub.clone(), &settings.voice_language).map(Some)
+                    Conversation::start(hub.clone(), &settings.voice_language, (settings.voice_pause.clamp(1.0, 30.0) * 1000.0) as u64).map(Some)
                 } else {
                     Ok(None)
                 };
