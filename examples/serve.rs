@@ -6,6 +6,11 @@ use std::path::PathBuf;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Claude Code in its terminals runs this program for its events.
+    if std::env::args().nth(1).as_deref() == Some("speak-hook") {
+        faust::speak::hook();
+        return Ok(());
+    }
     let mut args = std::env::args().skip(1);
     let port: u16 = args.next().expect("port").parse()?;
     let dir = PathBuf::from(args.next().expect("directory"));

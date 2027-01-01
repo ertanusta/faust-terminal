@@ -33,7 +33,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>A program running in Faust wants to use the microphone.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Used by Faust to hear "Hey Asistan" when voice is on, and by programs running in it.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Turns what you say after "Hey Asistan" into text, on this Mac.</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST

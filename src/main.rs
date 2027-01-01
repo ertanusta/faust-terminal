@@ -4,7 +4,9 @@ use faust::{
     auth,
     blur::{self, Blur, Next},
     bubble::Bubble,
-    config, links,
+    config,
+    conversation::Conversation,
+    links, listen,
     notch::{hot_zone, panel_frame, Dwell, Rect},
     reveal::{Reveal, CLOSE},
     server::{serve, Config, Hub, Shell},
@@ -14,7 +16,7 @@ use global_hotkey::{hotkey::HotKey, GlobalHotKeyEvent, GlobalHotKeyManager, HotK
 use muda::{Menu, PredefinedMenuItem, Submenu};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationPresentationOptions, NSEvent, NSPasteboard, NSPasteboardTypeString, NSScreen, NSWindow, NSWindowCollectionBehavior, NSWorkspace};
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSDate, NSPoint, NSRect, NSSize, NSString};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
@@ -34,6 +36,9 @@ const REST: Duration = Duration::from_millis(250);
 const ALERT: Duration = Duration::from_secs(2);
 /// A panel opened by the mouse and never touched closes this long after the mouse leaves.
 const LEAVE_MS: u64 = 600;
+/// How long to rest on the notch to close the full-screen panel. Longer than for opening: the tab bar is
+/// on both sides of the notch, so the mouse often only passes over it.
+const CLOSE_MS: u64 = 600;
 
 enum Message {
     Ready,
@@ -42,6 +47,9 @@ enum Message {
     Hide,
     Quit,
     Hotkey,
+    VoiceHotkey,
+    /// The answer to the permission questions for voice.
+    Voice(bool),
 }
 
 struct Screen {
@@ -94,20 +102,47 @@ fn front_app() -> Option<i32> {
     NSWorkspace::sharedWorkspace().menuBarOwningApplication().map(|a| a.processIdentifier())
 }
 
+/// Notes why the panel closed and which app was in front, to find out why it closes when it should not.
+fn log_hidden(file: &std::path::Path, why: &str) {
+    use std::io::Write;
+    // Only the recent ones matter.
+    let long = file.metadata().is_ok_and(|m| m.len() > 64 * 1024);
+    let front = NSWorkspace::sharedWorkspace().frontmostApplication().and_then(|a| a.localizedName()).map(|n| n.to_string()).unwrap_or_default();
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).write(true).append(!long).truncate(long).open(file) {
+        let _ = writeln!(f, "{} {why} (in front: {front})", NSDate::now().description());
+    }
+}
+
 fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("speak-hook") {
+        faust::speak::hook();
+        return Ok(());
+    }
     let home = PathBuf::from(std::env::var("HOME")?);
     let dir = home.join(".config/faust");
+    let settings_file = dir.join("config.toml");
+    let hidden_log = dir.join("hidden.log");
     std::fs::create_dir_all(&dir)?;
     let settings = config::load(&dir.join("config.toml"))?;
     let token = auth::load_or_create_token(&dir.join("token"))?;
     let mut shell = Shell::zsh(&dir.join("zsh"))?;
     shell.env.push(("FAUST_AI_MODEL".into(), settings.ai_model.clone()));
 
+    let claude_dir = match settings.claude_dir.as_str() {
+        "" => std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from),
+        dir => {
+            let dir = dir.strip_prefix("~/").map_or_else(|| PathBuf::from(dir), |rest| home.join(rest));
+            // Naming the default folder would make Claude Code look for its account inside it.
+            if dir != home.join(".claude") { shell.env.push(("CLAUDE_CONFIG_DIR".into(), dir.display().to_string())) }
+            dir
+        }
+    };
+
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let hub = Hub::new(Config {
         token: token.clone(),
         shell,
-        claude_dir: std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from),
+        claude_dir,
         settings: dir.join("config.toml"),
         cwd: home,
     });
@@ -121,9 +156,13 @@ fn main() -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("Could not open {address} (Faust may already be running): {e}"))?;
 
     let mut event_loop = EventLoopBuilder::<Message>::with_user_event().build();
-    event_loop.set_activation_policy(ActivationPolicy::Accessory);
+    // Measuring must not take the focus: a Faust in use would hide.
+    let measuring = std::env::var("FAUST_SHOW").is_ok_and(|v| v == "cycle");
+    event_loop.set_activation_policy(if measuring { ActivationPolicy::Prohibited } else { ActivationPolicy::Accessory });
+    event_loop.set_activate_ignoring_other_apps(!measuring);
     let proxy = event_loop.create_proxy();
     let pressed = event_loop.create_proxy();
+    let allowed = event_loop.create_proxy();
 
     let window = WindowBuilder::new()
         .with_title("Faust")
@@ -186,17 +225,23 @@ fn main() -> anyhow::Result<()> {
     menu.append(&edit)?;
 
     let hotkeys = GlobalHotKeyManager::new()?;
+    let voice_key = settings.voice_hotkey.parse::<HotKey>().map(|k| k.id()).ok();
     GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
-        if e.state == HotKeyState::Pressed { let _ = pressed.send_event(Message::Hotkey); }
-    }));
-    match settings.hotkey.parse::<HotKey>() {
-        Ok(key) => {
-            if let Err(e) = hotkeys.register(key) {
-                eprintln!("Could not register the hotkey: {e}");
-            }
+        if e.state == HotKeyState::Pressed {
+            let _ = pressed.send_event(if Some(e.id) == voice_key { Message::VoiceHotkey } else { Message::Hotkey });
         }
-        Err(e) => eprintln!("Could not parse the hotkey in the settings: {e}"),
+    }));
+    for key in [&settings.hotkey, &settings.voice_hotkey] {
+        match key.parse::<HotKey>() {
+            Ok(key) => {
+                if let Err(e) = hotkeys.register(key) {
+                    eprintln!("Could not register the hotkey: {e}");
+                }
+            }
+            Err(e) => eprintln!("Could not parse the hotkey in the settings: {e}"),
+        }
     }
+    hub.set_voice(settings.voice);
 
     let started = Instant::now();
     let mut dwell = Dwell::default();
@@ -218,7 +263,7 @@ fn main() -> anyhow::Result<()> {
     // For development: show the panel at launch.
     // An "open" command sent before the page loads would be lost, so wait for "ready".
     let debug_show = std::env::var_os("FAUST_SHOW").is_some();
-    let debug_cycle = std::env::var("FAUST_SHOW").is_ok_and(|v| v == "cycle");
+    let debug_cycle = measuring;
     // "cycle" is for measuring: the window is drawn but invisible and takes no clicks or focus.
     if debug_cycle {
         ns_window.setAlphaValue(0.02);
@@ -231,11 +276,14 @@ fn main() -> anyhow::Result<()> {
     let mut bubble: Option<Bubble> = None;
     let mut sessions = Vec::new();
     let (mut changes, mut was_shown) = (0, false);
+    let mut voice: Option<Conversation> = None;
+    let mut asking = false;
     event_loop.run(move |event, target, flow| {
         let _keep = (&hotkeys, &runtime);
         *flow = ControlFlow::WaitUntil(Instant::now() + if lively { TICK } else { REST });
         let mut show = false;
         let mut hide = false;
+        let mut why = "asked";
         let mut refocus = false;
         // Open the agent page: the bubble was clicked.
         let mut agents = false;
@@ -252,6 +300,28 @@ fn main() -> anyhow::Result<()> {
             Event::UserEvent(Message::Hotkey) => {
                 (show, hide) = (!shown, shown);
                 engaged = true;
+            }
+            Event::UserEvent(Message::VoiceHotkey) => {
+                let on = !hub.voice();
+                hub.set_voice(on);
+                if let Err(e) = config::set_bool(&settings_file, "voice", on) { eprintln!("Could not save the setting: {e}") }
+            }
+            Event::UserEvent(Message::Voice(allowed)) => {
+                asking = false;
+                let started = if !allowed {
+                    Err(anyhow::anyhow!("Allow Faust under Microphone and Speech Recognition in System Settings → Privacy & Security."))
+                } else if hub.voice() {
+                    Conversation::start(hub.clone(), &settings.voice_language).map(Some)
+                } else {
+                    Ok(None)
+                };
+                match started {
+                    Ok(started) => voice = started,
+                    Err(e) => {
+                        hub.set_voice(false);
+                        hub.complain(&format!("Voice is off: {e}"));
+                    }
+                }
             }
             Event::UserEvent(Message::Full(on)) => {
                 full = on;
@@ -272,6 +342,7 @@ fn main() -> anyhow::Result<()> {
                 let swiped = blur::since_swipe() < blur::SWIPE_MS;
                 let direct = !swiped && (blur::since_click() < 400 || blur::since_modifier() < 150 || front_app() != before || !blur::dock_layer());
                 hide = blur.lost(started.elapsed().as_millis() as u64, direct) == Next::Hide;
+                why = "another app was chosen";
             }
             Event::WindowEvent { event: WindowEvent::Focused(true), window_id, .. } if window_id == window.id() => blur.reset(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. } if window_id == window.id() => hide = true,
@@ -287,17 +358,27 @@ fn main() -> anyhow::Result<()> {
                     let (w, h) = if screen.notch_w > 0.0 { (screen.notch_w, screen.notch_h) } else { (200.0, 3.0) };
                     let inside = hot_zone(screen.frame, w, h).contains(mouse.x, mouse.y);
                     in_zone = inside;
-                    if dwell.update(inside, now, settings.hover_ms) && !away {
+                    if dwell.update(inside, now, if shown { settings.hover_ms.max(CLOSE_MS) } else { settings.hover_ms }) && !away {
                         if !shown {
                             show = true;
                             engaged = false;
                         } else if full && !debug_show {
                             // In full screen, going to the notch again closes the panel.
-                            hide = true;
+                            (hide, why) = (true, "the mouse rested on the notch");
                         }
                     }
                 }
                 let latest = hub.changes();
+                if latest != changes || asking {
+                    if !hub.voice() {
+                        voice = None;
+                    } else if voice.is_none() && !asking {
+                        asking = true;
+                        let allowed = allowed.clone();
+                        listen::ask_permission(move |ok| { let _ = allowed.send_event(Message::Voice(ok)); });
+                    }
+                }
+                if let Some(v) = &mut voice { v.tick() }
                 if latest != changes || shown != was_shown || bubble.is_some() {
                     if latest != changes { sessions = hub.alert_sessions() }
                     (changes, was_shown) = (latest, shown);
@@ -327,13 +408,13 @@ fn main() -> anyhow::Result<()> {
                 if let Some(waited) = blur.waiting(now) {
                     match blur.update(now, blur::dock_layer(), blur::since_swipe(), blur::since_click() < waited) {
                         Next::Keep => {}
-                        Next::Hide => hide = true,
+                        Next::Hide => (hide, why) = (true, "another app took the focus"),
                         Next::Refocus => refocus = true,
                     }
                 }
                 if shown && !debug_show && !engaged && !away && !panel.contains(mouse.x, mouse.y) {
                     let since = *outside_since.get_or_insert_with(Instant::now);
-                    hide |= since.elapsed() >= Duration::from_millis(LEAVE_MS);
+                    if since.elapsed() >= Duration::from_millis(LEAVE_MS) { (hide, why) = (true, "the mouse left the panel") }
                 } else {
                     outside_since = None;
                 }
@@ -372,6 +453,7 @@ fn main() -> anyhow::Result<()> {
                 outside_since = None;
             }
         } else if hide && shown {
+            log_hidden(&hidden_log, why);
             shown = false;
             blur.reset();
             let _ = webview.evaluate_script("window.faust?.close()");
@@ -389,7 +471,7 @@ fn main() -> anyhow::Result<()> {
             hide_menu_bar(mtm, false);
         }
         lively = moved_at.elapsed() < ALERT.max(Duration::from_millis(settings.hover_ms * 2)) || hide_at.is_some() || cycle_at.is_some()
-            || reveal.running() || bubble.as_ref().is_some_and(Bubble::lively) || shown && !debug_show && !engaged
+            || voice.as_ref().is_some_and(Conversation::busy) || reveal.running() || bubble.as_ref().is_some_and(Bubble::lively) || shown && !debug_show && !engaged
             || blur.waiting(started.elapsed().as_millis() as u64).is_some();
     })
 }

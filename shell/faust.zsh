@@ -70,7 +70,12 @@ fi
 # The usage at the top right: Claude Code gives it only to the status line command.
 # The command is added here for this session only; ~/.claude/settings.json is not changed and nothing is printed.
 # If your settings already have a status line, it is left alone (the usage is then not shown).
-_faust_status='{"statusLine":{"type":"command","command":"umask 077; d=$(cat); printf %s \"$d\" > \"$FAUST_USAGE\""}}'
+_faust_status='"statusLine":{"type":"command","command":"umask 077; d=$(cat); printf %s \"$d\" > \"$FAUST_USAGE\""}'
+# "speak on" in a session reads its replies aloud. Given the same way, so it works with any Claude folder.
+_faust_hooks() {
+  local hook='{"hooks":[{"type":"command","command":"[ ! -x \"$FAUST_BIN\" ] || \"$FAUST_BIN\" speak-hook","timeout":10}]'
+  print -r -- "\"hooks\":{\"Stop\":[$hook}],\"UserPromptSubmit\":[$hook}],\"SessionEnd\":[$hook}],\"Notification\":[$hook,\"matcher\":\"permission_prompt|elicitation_dialog\"}]}"
+}
 _faust_own_status() {
   local dir=$PWD config=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
   local -a files=($config/settings.json(N) $config/settings.local.json(N))
@@ -85,8 +90,15 @@ if (( ! $+functions[claude] )); then
   function claude {
     local -a extra
     # Subcommands such as "claude mcp" and calls whose output goes elsewhere stay as they are.
-    if [[ -n $FAUST_USAGE && -t 1 && "$*" != *--settings* && ! ${1-} =~ '^[a-z][a-z-]*$' ]] && ! _faust_own_status; then
-      extra=(--settings $_faust_status)
+    if [[ -n $FAUST_USAGE && -t 1 && "$*" != *--settings* && ! ${1-} =~ '^[a-z][a-z-]*$' ]]; then
+      local -a parts=("$(_faust_hooks)")
+      _faust_own_status || parts+=($_faust_status)
+      # Faust starts Claude Code's dictation by tapping space.
+      command grep -qs '^voice = true' $FAUST_SETTINGS && parts+=('"voice":{"enabled":true,"mode":"tap"}')
+      extra=(--settings "{${(j:,:)parts}}")
+      # Lets Faust find the sessions of a Claude folder other than ~/.claude.
+      local dirs=${FAUST_SETTINGS:h}/claude-dirs
+      [[ -n $CLAUDE_CONFIG_DIR ]] && ! command grep -qsxF -- ${CLAUDE_CONFIG_DIR:a} $dirs && print -r -- ${CLAUDE_CONFIG_DIR:a} >> $dirs
     fi
     command claude $extra "$@"
   }
@@ -117,3 +129,15 @@ _faust_accept() {
   fi
 }
 zle -N accept-line _faust_accept
+
+# A kept session: its command is typed at the first prompt and run, so it is in the history and uses your own aliases.
+if [[ $FAUST_RESUME == [A-Za-z0-9]* && $FAUST_RESUME != *[^A-Za-z0-9_-]* ]]; then
+  _faust_resume() {
+    add-zle-hook-widget -d line-init _faust_resume
+    BUFFER="claude --resume ${(q-)FAUST_RESUME}"
+    [[ ${FAUST_RESUME_DIR:a} == ${${CLAUDE_CONFIG_DIR:-$HOME/.claude}:a} ]] || BUFFER="CLAUDE_CONFIG_DIR=${(q-)FAUST_RESUME_DIR} $BUFFER"
+    unset FAUST_RESUME FAUST_RESUME_DIR
+    zle accept-line
+  }
+  add-zle-hook-widget line-init _faust_resume
+fi

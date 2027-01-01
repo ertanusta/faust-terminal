@@ -17,17 +17,31 @@ pub struct Settings {
     pub claude_sessions: bool,
     /// The alert that drops from the notch when Claude is waiting and Faust is hidden.
     pub notch_alerts: bool,
+    /// Listens for "Hey Asistan" and "Hey Claude".
+    pub voice: bool,
+    pub voice_hotkey: String,
+    /// Language of the speech recognition. The names and commands are Turkish for now.
+    pub voice_language: String,
+    /// The `say` voice for replies; empty picks one by the language of the reply.
+    pub reply_voice: String,
+    /// Words per minute.
+    pub reply_speed: u32,
+    /// Where Claude Code keeps its files, if not in `~/.claude`.
+    pub claude_dir: String,
 }
 
 pub const DEFAULT_FILE: &str = "# Faust settings. Restart the app after editing this file.\n\
 port = 7717\nhover_ms = 150\nwidth = 0.86\nheight = 0.68\nhotkey = \"Alt+Shift+Space\"\n\
 # Model used by \"# question\": haiku or sonnet\nai_model = \"haiku\"\n\
 # Agent page: the Claude Code sessions running in Faust, side by side\nclaude_sessions = true\n\
-# Tell me at the notch when a session needs me while Faust is hidden\nnotch_alerts = true\n";
+# Tell me at the notch when a session needs me while Faust is hidden\nnotch_alerts = true\n\
+# Talk to Claude Code: \"Hey Asistan\"\nvoice = false\nvoice_hotkey = \"Alt+Shift+V\"\nvoice_language = \"tr-TR\"\n\
+# Replies read aloud after \"speak on\": a voice of the \"say\" command (empty: by language), words per minute\nreply_voice = \"\"\nreply_speed = 200\n\
+# The Claude Code folder, such as \"~/.claude-work\". Empty: ~/.claude and those used in Faust\nclaude_dir = \"\"\n";
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { port: 7717, hover_ms: 150, width: 0.86, height: 0.68, hotkey: "Alt+Shift+Space".into(), ai_model: "haiku".into(), claude_sessions: true, notch_alerts: true }
+        Settings { port: 7717, hover_ms: 150, width: 0.86, height: 0.68, hotkey: "Alt+Shift+Space".into(), ai_model: "haiku".into(), claude_sessions: true, notch_alerts: true, voice: false, voice_hotkey: "Alt+Shift+V".into(), voice_language: "tr-TR".into(), reply_voice: "".into(), reply_speed: 200, claude_dir: "".into() }
     }
 }
 

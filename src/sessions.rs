@@ -46,6 +46,9 @@ pub struct Session {
     pub pane: u32,
     #[serde(skip)]
     pub(crate) started_at: u64,
+    /// The Claude folder it is in.
+    #[serde(skip)]
+    pub(crate) claude_dir: PathBuf,
 }
 
 #[derive(Clone, Copy)]
@@ -62,19 +65,19 @@ pub fn process(pid: i32) -> Option<Process> {
 }
 
 pub struct Tracker {
-    dir: PathBuf,
+    dirs: Vec<PathBuf>,
 }
 
 impl Tracker {
-    /// `dir`: `~/.claude`
-    pub fn new(dir: PathBuf) -> Tracker {
-        Tracker { dir }
+    /// `dirs`: `~/.claude` and any other folder Claude Code is used with.
+    pub fn new(dirs: Vec<PathBuf>) -> Tracker {
+        Tracker { dirs }
     }
 
     /// `panes`: numbers and terminal devices of Faust's panes.
     pub fn scan(&self, panes: &[(u32, u32)], process: impl Fn(i32) -> Option<Process>) -> Vec<Session> {
         let mut found = Vec::new();
-        for entry in std::fs::read_dir(self.dir.join("sessions")).into_iter().flatten().flatten() {
+        for (dir, entry) in self.dirs.iter().filter_map(|d| Some((d, std::fs::read_dir(d.join("sessions")).ok()?))).flat_map(|(d, files)| files.flatten().map(move |f| (d, f))) {
             let path = entry.path();
             // The .key files in the same directory are not read.
             if path.extension().is_none_or(|e| e != "json") { continue }
@@ -104,6 +107,7 @@ impl Tracker {
                 id: r.session_id,
                 cwd: r.cwd,
                 started_at: r.started_at,
+                claude_dir: dir.clone(),
             });
         }
         // Keep the order fixed so the rows do not move around.
@@ -111,11 +115,15 @@ impl Tracker {
         found
     }
 
+    /// The file with the conversation; there is none until the first prompt, and Claude deletes old ones.
+    pub fn record(&self, session: &str) -> Option<PathBuf> {
+        let name = format!("{session}.jsonl");
+        self.dirs.iter().filter_map(|d| std::fs::read_dir(d.join("projects")).ok()).flatten().flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())
+    }
+
     /// Claude's last reply in a session, as Markdown. Read only when asked for.
     pub fn last_reply(&self, session: &str) -> Option<String> {
-        let name = format!("{session}.jsonl");
-        let path = std::fs::read_dir(self.dir.join("projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())?;
-        let mut file = File::open(path).ok()?;
+        let mut file = File::open(self.record(session)?).ok()?;
         let size = file.metadata().ok()?.len();
         let mut tail = TAIL;
         loop {
@@ -169,7 +177,7 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, text).unwrap();
         }
-        let t = Tracker::new(d.path().into());
+        let t = Tracker::new(vec!["/missing".into(), d.path().into()]);
         (d, t)
     }
     fn alive(_: i32) -> Option<Process> { Some(Process { started_ms: 900, tty: 7 }) }
@@ -202,7 +210,7 @@ mod tests {
         ]);
         let s = t.scan(&[(1, 0)], |pid| (pid != 1).then_some(Process { started_ms: 90_000, tty: 0 }));
         assert_eq!(s, []);
-        assert_eq!(Tracker::new("/missing".into()).scan(&[(1, 7)], alive), []);
+        assert_eq!(Tracker::new(vec!["/missing".into()]).scan(&[(1, 7)], alive), []);
     }
 
     fn say(id: &str, text: &str) -> String {

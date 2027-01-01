@@ -9,11 +9,13 @@ use tokio_tungstenite::tungstenite::Message;
 pub const TOKEN: &str = "test-token";
 pub type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-pub async fn start(shell: Shell, cwd: &std::path::Path) -> SocketAddr {
+pub async fn start(shell: Shell, cwd: &std::path::Path) -> SocketAddr { start_hub(shell, cwd).await.0 }
+
+pub async fn start_hub(shell: Shell, cwd: &std::path::Path) -> (SocketAddr, Arc<Hub>) {
     let hub: Arc<Hub> = Hub::new(Config {
         token: TOKEN.into(), shell, cwd: cwd.into(), claude_dir: cwd.join(".claude"), settings: cwd.join("config.toml"),
     });
-    serve(hub, "127.0.0.1:0".parse().unwrap()).await.unwrap().addr
+    (serve(hub.clone(), "127.0.0.1:0".parse().unwrap()).await.unwrap().addr, hub)
 }
 
 pub struct Client { pub ws: Socket, pub screen: String, pub frames: usize }
@@ -69,6 +71,12 @@ impl Client {
             let found = s["tabs"].as_array().unwrap().iter().find(|t| t["id"] == s["active"]).cloned();
             if let Some(t) = found { return t["panes"][0].as_u64().unwrap(); }
         }
+    }
+    /// The tab a pane is in; asks for a new state by activating the tab that is active anyway.
+    pub async fn tab_of(&mut self, pane: u64) -> u64 {
+        self.send(json!({"t":"activate","tab":0})).await;
+        let s = self.until("state").await;
+        s["tabs"].as_array().unwrap().iter().find(|t| t["panes"].as_array().unwrap().contains(&json!(pane))).unwrap()["id"].as_u64().unwrap()
     }
     pub async fn input(&mut self, id: u64, d: &str) {
         self.send(json!({"t":"in","id":id,"d":d})).await;

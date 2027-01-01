@@ -82,6 +82,7 @@ const FAKE_CLAUDE: &str = r##"#!/bin/sh
 echo "args[$*]"
 [ "$1" = --settings ] || exit 0
 printf %s "$2" > "$HOME/given.json"
+plutil -extract statusLine raw -o /dev/null "$HOME/given.json" >/dev/null || exit 0
 printf '{"session_id":"a","rate_limits":{}}' | sh -c "$(plutil -extract statusLine.command raw -o - "$HOME/given.json")"
 "##;
 
@@ -114,7 +115,19 @@ async fn claude_in_a_pane_saves_its_usage_unless_the_user_has_a_status_line() {
     c.screen.clear();
     c.input(id, "claude -c; echo end-$((3+3))\r").await;
     c.see("end-6").await;
-    assert!(c.screen.contains("args[-c]"), "{:?}", c.screen);
+    let given = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(h.join("given.json")).unwrap()).unwrap();
+    assert_eq!((given().get("statusLine"), given().get("voice")), (None, None));
+    assert_eq!(given()["hooks"].as_object().unwrap().len(), 4);
+
+    // A Claude folder of any name is found, also if it is set for one command; voice needs the tap mode.
+    std::fs::write(h.join("config.toml"), "voice = true\n").unwrap();
+    for _ in 0..2 {
+        c.screen.clear();
+        c.input(id, "CLAUDE_CONFIG_DIR=~/.claude-tracker claude -c; echo end-$((4+4))\r").await;
+        c.see("end-8").await;
+    }
+    assert_eq!(given()["voice"]["mode"], "tap");
+    assert_eq!(std::fs::read_to_string(h.join("claude-dirs")).unwrap(), format!("{}/.claude-tracker\n", h.display()));
 }
 
 /// ⌘⇧C copies what is between these marks.
@@ -173,4 +186,44 @@ async fn shift_enter_adds_a_line_without_running_it() {
         c.input(id, "\r").await;
         c.see("one-2\r\ntwo-4\r\n").await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_session_is_resumed_at_the_first_prompt() {
+    for (folder, command) in [(".claude", "claude --resume s-1"), (".claude-tracker", "CLAUDE_CONFIG_DIR=")] {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        std::fs::write(h.join(".zshrc"), "PROMPT='ready> '\nfunction claude { print -r -- \"got[$*][$CLAUDE_CONFIG_DIR][$FAUST_RESUME]\" }\n").unwrap();
+        let mut shell = Shell::zsh(&h.join("cfg")).unwrap();
+        for (k, v) in [("HOME", h.display().to_string()), ("FAUST_USER_ZDOTDIR", h.display().to_string()), ("FAUST_RESUME", "s-1".into()), ("FAUST_RESUME_DIR", h.join(folder).display().to_string())] {
+            shell.env.push((k.into(), v));
+        }
+        let mut c = Client::connect(start(shell, h).await, TOKEN).await;
+        let id = c.new_tab().await;
+        let dir = if folder == ".claude" { String::new() } else { h.join(folder).display().to_string() };
+        c.see(&format!("got[--resume s-1][{dir}][]")).await;
+        assert!(c.screen.contains(command), "{:?}", c.screen);
+        // Only once.
+        c.screen.clear();
+        c.input(id, "echo next-$((1+1))\r").await;
+        c.see("next-2").await;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!c.screen.contains("got["), "{:?}", c.screen);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_session_with_an_odd_id_runs_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    std::fs::write(h.join(".zshrc"), "PROMPT='ready> '\n").unwrap();
+    let mut shell = Shell::zsh(&h.join("cfg")).unwrap();
+    for (k, v) in [("HOME", h.display().to_string()), ("FAUST_USER_ZDOTDIR", h.display().to_string()), ("FAUST_RESUME", "s; touch $HOME/ran".into())] {
+        shell.env.push((k.into(), v));
+    }
+    let mut c = Client::connect(start(shell, h).await, TOKEN).await;
+    let id = c.new_tab().await;
+    c.input(id, "echo next-$((1+1))\r").await;
+    c.see("next-2").await;
+    assert!(!h.join("ran").exists() && !c.screen.contains("--resume"), "{:?}", c.screen);
 }

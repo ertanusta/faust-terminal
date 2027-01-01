@@ -42,12 +42,19 @@
       <div id="f-changed" role="alert" hidden><span>This file changed on disk.</span><button id="f-theirs">Load it, drop mine</button><button id="f-mine">Save mine over it</button></div>
       <article id="f-view" tabindex="0" hidden></article>
     </section>
-    <div id="agents"><div id="tiles"></div><p id="calm"></p><div id="rest"></div></div>
+    <div id="agents"><div id="tiles"></div><p id="calm"></p><div id="rest"></div><div id="kept" hidden></div></div>
   </main>
+  <form id="keep" role="dialog" aria-label="Save this Claude session?" hidden>
+    <b id="k-title"></b>
+    <small id="k-about"></small>
+    <input id="k-note" maxlength="80" spellcheck="false" autocomplete="off" aria-label="Note">
+    <div><button type="button" id="k-cancel">Cancel</button><button type="button" id="k-drop">Close without saving</button><button id="k-save">Save and close</button></div>
+  </form>
   <div id="settings" role="dialog" aria-label="Settings" hidden>
     <div id="themes" role="radiogroup" aria-label="Theme"></div>
     <label><span><b>Agent page</b><small>See the Claude Code sessions running in Faust side by side (⌘J).</small></span><input id="s-claude" type="checkbox" role="switch"></label>
     <label><span><b>Notch alerts</b><small>When Faust is hidden, show at the notch that a session needs you or is done.</small></span><input id="s-alerts" type="checkbox" role="switch"></label>
+    <label><span><b>Voice</b><small>Say "Hey Asistan" to talk to Claude Code in the terminal you are in (⌥⇧V). Uses the microphone. To hear the replies, type "speak on" in Claude Code.</small></span><input id="s-voice" type="checkbox" role="switch"></label>
   </div>
 </div>
 <script src="/xterm.js"></script>

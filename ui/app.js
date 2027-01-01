@@ -81,6 +81,7 @@ let wantName = false, renaming = 0;
 let showHidden = !!saved.showHidden;
 let full = saved.full !== false;
 let claude = { on: false, sessions: [] };
+let kept = [], asking = 0;       // sessions kept for later; the pane the closing question is about, or QUIT
 let agents = false, quietUntil = 0;
 const tiles = new Map();           // session id -> its tile on the agent page
 focused = saved.focused || 0;
@@ -132,6 +133,10 @@ function connect() {
     else if (m.t === 'saved') onSaved(m);
     else if (m.t === 'markdown') onMarkdown(m);
     else if (m.t === 'claude') { claude = m; drawClaude(); }
+    else if (m.t === 'closing') onClosing(m);
+    else if (m.t === 'quitting') onQuitting(m);
+    else if (m.t === 'kept_all') post('quit');
+    else if (m.t === 'kept') { kept = m.sessions; drawKept(); }
     else if (m.t === 'error') { note(m.msg); drawSettings(); }
   };
 }
@@ -178,6 +183,9 @@ function onState(m) {
   const live = new Set(m.tabs.flatMap((t) => t.panes));
   for (const [id, p] of panes) if (!live.has(id)) { p.term.dispose(); p.el.remove(); panes.delete(id); }
   for (const [id, t] of tiles) if (!live.has(t.pane)) dropTile(id);
+  if (asking > 0 && !live.has(asking)) stopAsking();
+  // The tab being named was closed; its name box goes with it.
+  if (renaming && !m.tabs.some((t) => t.id === renaming)) renaming = 0;
 
   for (const tab of m.tabs) {
     let grid = document.getElementById('grid-' + tab.id);
@@ -208,7 +216,7 @@ function onState(m) {
       wantFocusNew = false;
       if (wantName) { wantName = false; startRename(state.active); }
     }
-    else if (tab && !agents && !renaming) focus(tab.panes.includes(focused) ? focused : tab.panes[0], keep);
+    else if (tab && !agents && !renaming && !asking) focus(tab.panes.includes(focused) ? focused : tab.panes[0], keep);
   });
 }
 
@@ -330,6 +338,7 @@ function focus(id, keep = false) {
   const p = panes.get(id);
   if (!p) return;
   focused = id;
+  send({ t: 'focus', id });
   for (const other of panes.values()) other.el.classList.toggle('focus', other === p);
   if (!keep) p.term.focus();
   showTree(p.cwd || home);
@@ -415,14 +424,22 @@ function drawTabs() {
   $('#tabs').replaceChildren(...state.tabs.map((tab, i) => {
     const b = document.createElement('button');
     b.textContent = tabLabel(tab, i);
-    b.title = `⌘${i + 1} · double-click to rename`;
+    b.title = `⌘${i + 1} · click twice to rename`;
     b.dataset.tab = tab.id;
     b.style.setProperty('--tab', sheet?.colors[tab.color % sheet.colors.length][0] || 'transparent');
     b.className = tab.id === state.active && !agents ? 'on' : '';
-    b.onclick = () => goToTab(tab.id);
-    b.ondblclick = () => startRename(tab.id);
+    b.onclick = () => clickTab(tab.id);
     return b;
   }));
+}
+
+// The second click may come later than that of a double click; on the same tab it can mean nothing else.
+let clicked = { id: 0, at: 0 };
+function clickTab(id) {
+  const now = performance.now(), again = clicked.id === id && now - clicked.at < 1000;
+  clicked = { id: again ? 0 : id, at: now };
+  if (again) startRename(id);
+  else goToTab(id);
 }
 
 // Puts a name box in place of the tab button. Enter or a click outside saves, Esc cancels.
@@ -431,15 +448,18 @@ function startRename(id) {
   const tab = state.tabs.find((t) => t.id === id);
   if (!button || !tab) return;
   renaming = id;
+  const label = button.textContent;
   const input = Object.assign(document.createElement('input'), {
-    className: 'tab-name', value: tab.name || '', placeholder: 'Tab name', maxLength: 40, spellcheck: false,
+    className: 'tab-name', value: label, placeholder: 'Tab name', maxLength: 40, spellcheck: false,
   });
   const finish = (save) => {
     if (renaming !== id) return;
     renaming = 0;
     if (save) {
-      tab.name = input.value.trim() || null;
-      send({ t: 'rename', tab: id, name: input.value });
+      // An unnamed tab goes by its folder or number; that is not made its name unless it was typed.
+      const name = !tab.name && input.value === label ? '' : input.value.trim();
+      tab.name = name || null;
+      send({ t: 'rename', tab: id, name });
     }
     drawTabs();
   };
@@ -575,6 +595,7 @@ function openAgents() {
   quietUntil = performance.now() + 500;
   document.body.classList.add('agents');
   drawClaude();
+  drawKept();
   drawTabs();
   const first = tiles.values().next().value;
   if (first) focus(first.pane);
@@ -671,6 +692,22 @@ function drawRest(rest) {
   }));
 }
 
+// ---- kept sessions ----
+function drawKept() {
+  $('#kept').hidden = !kept.length;
+  $('#kept').replaceChildren(el('h2', '', 'Saved'), ...kept.map((k) => {
+    const row = el('div'), open = el('button'), x = el('button', 'x', '✕');
+    open.append(el('b', '', k.title || k.project), el('small', '', [k.title && k.project, ago(k.at)].filter(Boolean).join(' · ')));
+    open.title = `Continue in ${k.cwd}`;
+    open.onclick = () => { const s = size(); closeAgents(); wantFocusNew = true; wantName = false; send({ t: 'resume', session: k.id, ...s }); };
+    x.title = 'Take off this list';
+    x.setAttribute('aria-label', `Take ${k.title || k.project} off this list`);
+    x.onclick = () => twice('k' + k.id, 'Press again to take it off the list', () => send({ t: 'forget', session: k.id }));
+    row.append(open, x);
+    return row;
+  }));
+}
+
 // ---- Mefisto ----
 // The frames are in ui/mefisto.txt; the bubble at the notch uses the same file.
 const INK = { W: '#ffffff', K: '#14161c', S: '#c9ccd6', z: '#c9ccd6', G: '#8b90a0', g: '#4b4f5c', C: '#7a4a2a', R: '#ff5c6a' };
@@ -744,6 +781,7 @@ setInterval(() => claude.on && !document.hidden && (!native || document.body.cla
 function drawSettings() {
   $('#s-claude').checked = claude.on;
   $('#s-alerts').checked = !!claude.alerts;
+  $('#s-voice').checked = !!claude.voice;
 }
 $('#themes').append(...Object.entries(THEMES).map(([id, t]) => {
   const label = el('label'), radio = Object.assign(document.createElement('input'), { type: 'radio', name: 'theme', value: id, checked: id === theme });
@@ -760,6 +798,7 @@ function toggleSettings(open = $('#settings').hidden) {
 $('#b-settings').onclick = () => toggleSettings();
 $('#s-claude').onchange = (e) => send({ t: 'claude', on: e.target.checked });
 $('#s-alerts').onchange = (e) => send({ t: 'alerts', on: e.target.checked });
+$('#s-voice').onchange = (e) => send({ t: 'voice', on: e.target.checked });
 $('#b-claude').onclick = toggleAgents;
 
 // ---- actions ----
@@ -774,7 +813,55 @@ function twice(key, message, action) {
   note(message);
   setTimeout(() => (armed = 0), 2000);
 }
-const closePane = () => twice('w' + focused, 'Press ⌘W again to close', () => send({ t: 'close', id: focused }));
+const closeTwice = (id) => twice('w' + id, 'Press ⌘W again to close', () => send({ t: 'close', id }));
+// The server knows whether Claude Code runs there, also when the agent page is off.
+const closePane = () => armed === 'w' + focused ? closeTwice(focused) : send({ t: 'closing', id: focused });
+function onClosing(m) {
+  if (m.id !== focused || asking) return;
+  if (!m.claude) return closeTwice(m.id);
+  ask(m.id, 'Save this Claude session?', 'Close without saving', 'Save and close');
+  const tab = state.tabs.find((t) => t.panes.includes(m.id));
+  setText($('#k-about'), (m.busy ? 'Claude is not done here yet; closing stops it. ' : '') + 'You can open a saved session again from the agent page.');
+  $('#k-note').value = tab?.name || '';
+  $('#k-note').placeholder = m.name || 'A few words to remember it by';
+  $('#k-note').focus();
+  $('#k-note').select();
+}
+const QUIT = -1;
+function ask(about, title, drop, save) {
+  asking = about;
+  setText($('#k-title'), title);
+  $('#keep').setAttribute('aria-label', title);
+  setText($('#k-drop'), drop);
+  setText($('#k-save'), save);
+  $('#k-note').hidden = about === QUIT;
+  $('#keep').hidden = false;
+}
+const quitTwice = () => twice('q', dirty() ? 'The open file is not saved. Press again to quit.' : 'This closes every terminal. Press again.', () => post('quit'));
+function onQuitting(m) {
+  if (asking) return;
+  const names = m.sessions, n = names.length;
+  if (!n) return quitTwice();
+  ask(QUIT, n > 1 ? `Save ${n} open Claude sessions?` : 'Save the open Claude session?', 'Quit without saving', 'Save and quit');
+  const list = names.slice(0, 6).join(', ') + (n > 6 ? ` and ${n - 6} more` : '');
+  setText($('#k-about'), `${list}. Quitting closes every terminal.` + (dirty() ? ' The open file is not saved.' : ''));
+  $('#k-save').focus();
+}
+function stopAsking() {
+  asking = 0;
+  $('#keep').hidden = true;
+  panes.get(focused)?.term.focus();
+}
+$('#keep').onsubmit = (e) => {
+  e.preventDefault();
+  // Faust quits once the server says they are saved.
+  if (asking === QUIT) { send({ t: 'keep_all' }); return stopAsking(); }
+  send({ t: 'keep', id: asking, note: $('#k-note').value });
+  note(claude.on ? 'Saved. It is on the agent page (⌘J).' : 'Saved. Turn on the agent page in the settings to see it.');
+  stopAsking();
+};
+$('#k-drop').onclick = () => { if (asking === QUIT) post('quit'); else send({ t: 'close', id: asking }); stopAsking(); };
+$('#k-cancel').onclick = stopAsking;
 
 function applyFull() {
   document.body.classList.toggle('full', full);
@@ -815,11 +902,18 @@ $('#b-hidden').onclick = () => {
 $('#b-tab').onclick = newTab;
 $('#b-split').onclick = split;
 $('#b-full').onclick = toggleFull;
-$('#b-quit').onclick = () => twice('q', dirty() ? 'The open file is not saved. Press again to quit.' : 'This closes every terminal. Press again.', () => post('quit'));
+$('#b-quit').onclick = () => armed === 'q' ? quitTwice() : send({ t: 'quitting' });
 
 window.addEventListener('keydown', (e) => {
   post('engaged');
   if (e.key === 'Escape' && !e.metaKey && !$('#settings').hidden) { e.preventDefault(); e.stopPropagation(); return toggleSettings(false); }
+  if (asking) {
+    if (e.key === 'Escape') { e.preventDefault(); stopAsking(); }
+    // Only editing keys; ⌘W pressed twice out of habit must not close anything.
+    if (e.metaKey && !/^([acvxz]|arrow.*|backspace)$/i.test(e.key)) e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
   if (!e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
   const step = (d) => { const list = visiblePanes(); if (list.length) focus(list[(list.indexOf(focused) + d + list.length) % list.length]); };
@@ -847,6 +941,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('mousedown', (e) => {
   post('engaged');
   if (!$('#settings').hidden && !e.target.closest('#settings, #b-settings')) toggleSettings(false);
+  if (asking && !e.target.closest('#keep')) stopAsking();
 }, true);
 
 // The native window calls these.
@@ -861,7 +956,7 @@ window.faust = {
       if (claude.on && (toAgents || agents || claude.sessions.some((s) => s.status === 'waiting'))) return openAgents();
       claimActive();
       drawClaude();
-      if (!renaming) focus(focused, inFile());
+      if (!renaming && !asking) focus(focused, inFile());
       refreshFile();
     });
   },

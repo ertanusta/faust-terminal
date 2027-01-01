@@ -73,15 +73,44 @@ Click a file in the tree to open it next to the terminal. <kbd>⌘</kbd>-click t
 
 ![The agent page with a session waiting for approval](assets/images/agents.png)
 
-Press <kbd>⌘J</kbd>. Sessions that need an answer come first, then the working ones; finished ones wait in the strip at the bottom. The tiles are the real terminals, so you can answer right there. Each session shows the name of its tab, then its directory; double-click a tab to name it. Every tab has its own color, and so does its character. If a session is waiting, Faust opens on this page.
+Press <kbd>⌘J</kbd>. Sessions that need an answer come first, then the working ones; finished ones wait in the strip at the bottom. The tiles are the real terminals, so you can answer right there. Each session shows the name of its tab, then its directory; click a tab twice to name it. Every tab has its own color, and so does its character. If a session is waiting, Faust opens on this page.
 
 Sessions in other terminal apps are not shown.
+
+### Saved sessions
+
+When you close a terminal with <kbd>⌘W</kbd> while Claude Code runs in it, Faust asks whether to save the session, with a few words to remember it by. Saved sessions are at the bottom of the agent page; click one to continue it in a new tab, in the folder it was in. When you quit Faust with ⏻, it asks the same once for all open sessions and saves each under the name of its tab. ✕ only takes a session off the list. Claude Code itself deletes conversations after 30 days unless you change `cleanupPeriodDays`.
 
 ## Notch alerts
 
 ![A character hanging from the notch with the message "Tab 1 game needs approval"](assets/images/notch.png)
 
 Mefisto drops out of the notch when a session asks for approval, has a question or finishes. Click it to open the agent page. You can turn the agent page and the alerts off separately in the settings (<kbd>⌘S</kbd>).
+
+## Voice
+
+Talk to Claude Code without touching the keyboard. Turn it on in the settings or with <kbd>⌥ ⇧ V</kbd>; it is off by default, and understands Turkish for now.
+
+- **"Hey Asistan"**, wait for the sound, then speak. Faust starts [Claude Code's own dictation](https://code.claude.com/docs/en/voice-dictation) and sends the prompt when you stop. Sessions that were started before you turned voice on have to be restarted for this; in those Faust sends what macOS understood.
+- **"Hey Asistan, testleri çalıştır"** in one breath is sent as macOS understood it.
+- **"Hey Asistan, dur"** interrupts Claude. Saying **"iptal"** while dictating drops the dictation.
+
+It goes to the terminal you were last in, and only if Claude Code is running there. Nothing is sent while Claude is asking something: approve with the keyboard. If you have unsent text in the prompt, what you say is added to it and not sent.
+
+Faust listens for its name on this Mac only. Claude Code's dictation sends the recording to Anthropic.
+
+### Replies read aloud
+
+Type these in Claude Code. They do not reach Claude, so they cost no tokens.
+
+| Type | |
+|---|---|
+| `speak on` / `speak off` | Read the replies of this session aloud, or stop doing so |
+| `speak stop` | Be quiet now |
+| `speak again` | Read the whole last reply |
+| `speak full` / `speak short` | Read whole replies, or only the beginning and the final question |
+
+Only the sessions you turn on speak, and only in Faust. By voice: "Hey Asistan, sesli aç", "sus", "tekrar oku", "sesli kapat". Faust uses the voices of macOS and adds this to its own sessions only; nothing is installed in your Claude folder.
 
 ## Themes
 
@@ -114,7 +143,13 @@ width = 0.86         # size of the small window, relative to the screen
 height = 0.68
 hotkey = "Alt+Shift+Space"
 ai_model = "haiku"   # model used by "# question"
+voice_hotkey = "Alt+Shift+V"
+reply_voice = ""     # voice for "speak on", see: say -v '?' (empty: by language)
+reply_speed = 200    # words per minute
+claude_dir = ""      # such as "~/.claude-work"; empty: ~/.claude
 ```
+
+If you set `CLAUDE_CONFIG_DIR` in your shell or an alias, Faust finds that folder by itself once you start `claude`.
 
 Restart Faust after changing the file.
 

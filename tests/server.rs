@@ -311,3 +311,64 @@ async fn a_file_is_opened_saved_and_guarded() {
     assert_eq!(c.until("saved").await["changed"], true);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine");
 }
+
+/// The pane's own shell stands in for Claude Code; its conversation is a file, as in the real folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claude_session_is_kept_when_its_terminal_closes_and_opened_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (claude, work) = (dir.path().join(".claude"), dir.path().join("work"));
+    for d in [claude.join("sessions"), claude.join("projects/-work"), work.clone()] { std::fs::create_dir_all(d).unwrap() }
+    let addr = start(sh(), dir.path()).await;
+    let mut c = Client::connect(addr, TOKEN).await;
+    assert_eq!(c.until("kept").await["sessions"], json!([]));
+    let pane = c.new_tab().await;
+    c.send(json!({"t":"closing","id":pane})).await;
+    assert_eq!(c.until("closing").await["claude"], false);
+
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+    c.input(pane, &format!(
+        "echo '{{\"pid\":'$$',\"sessionId\":\"s-1\",\"name\":\"Fix login\",\"cwd\":\"{}\",\"status\":\"busy\",\"startedAt\":{now}}}' > {}/sessions/1.json; echo written-$((1+1))\n",
+        work.display(), claude.display(),
+    )).await;
+    c.see("written-2").await;
+    // Without a conversation there is nothing to come back to.
+    c.send(json!({"t":"closing","id":pane})).await;
+    assert_eq!(c.until("closing").await["claude"], false);
+    std::fs::write(claude.join("projects/-work/s-1.jsonl"), "{}\n").unwrap();
+    c.send(json!({"t":"closing","id":pane})).await;
+    let asked = c.until("closing").await;
+    assert_eq!((&asked["claude"], &asked["name"], &asked["busy"]), (&json!(true), &json!("Fix login"), &json!(true)));
+
+    // Quitting: all at once, by the name of the tab, or by topic if it has none.
+    c.send(json!({"t":"quitting"})).await;
+    assert_eq!(c.until("quitting").await["sessions"], json!(["Fix login"]));
+    let tab = c.tab_of(pane).await;
+    c.send(json!({"t":"rename","tab":tab,"name":"web"})).await;
+    c.send(json!({"t":"keep_all"})).await;
+    c.until("kept_all").await;
+    assert_eq!(c.until("kept").await["sessions"][0]["title"], "web");
+
+    c.send(json!({"t":"keep","id":pane,"note":"login work"})).await;
+    let kept = c.until("kept").await["sessions"][0].clone();
+    assert_eq!((&kept["id"], &kept["title"], &kept["project"]), (&json!("s-1"), &json!("login work"), &json!("work")));
+    assert_eq!(c.until("state").await["tabs"], json!([]));
+
+    // It is still there for a page that connects later.
+    let mut c = Client::connect(addr, TOKEN).await;
+    assert_eq!(c.until("kept").await["sessions"][0]["id"], "s-1");
+    c.send(json!({"t":"resume","session":"s-1","cols":120,"rows":30})).await;
+    let tab = c.until("state").await["tabs"][0].clone();
+    assert_eq!(tab["name"], "login work");
+    assert_eq!(c.until("kept").await["sessions"], json!([]));
+    c.input(tab["panes"][0].as_u64().unwrap(), "echo \"[$FAUST_RESUME] $(basename \"$PWD\")\"\n").await;
+    c.see("[s-1] work").await;
+
+    c.send(json!({"t":"resume","session":"s-1","cols":120,"rows":30})).await;
+    assert!(c.until("error").await["msg"].as_str().unwrap().contains("no longer on the list"));
+
+    // With neither a note nor a tab name, the tab is named after the topic.
+    let kept = json!([{"id":"s-1","name":"Fix login","cwd":work,"claude_dir":claude}]);
+    std::fs::write(dir.path().join("kept-sessions.json"), kept.to_string()).unwrap();
+    c.send(json!({"t":"resume","session":"s-1","cols":120,"rows":30})).await;
+    assert_eq!(c.until("state").await["tabs"][1]["name"], "Fix login");
+}
