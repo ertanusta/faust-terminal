@@ -7,7 +7,7 @@ use faust::{
     config,
     conversation::Conversation,
     links, listen,
-    notch::{hot_zone, panel_frame, Dwell, Rect},
+    notch::{close_wait, hot_zone, panel_frame, Dwell, Rect},
     reveal::{Reveal, CLOSE},
     server::{serve, Config, Hub, Shell},
     LEVEL,
@@ -36,9 +36,6 @@ const REST: Duration = Duration::from_millis(250);
 const ALERT: Duration = Duration::from_secs(2);
 /// A panel opened by the mouse and never touched closes this long after the mouse leaves.
 const LEAVE_MS: u64 = 600;
-/// How long to rest on the notch to close the full-screen panel. Longer than for opening: the tab bar is
-/// on both sides of the notch, so the mouse often only passes over it.
-const CLOSE_MS: u64 = 600;
 
 enum Message {
     Ready,
@@ -359,7 +356,7 @@ fn main() -> anyhow::Result<()> {
                     let (w, h) = if screen.notch_w > 0.0 { (screen.notch_w, screen.notch_h) } else { (200.0, 3.0) };
                     let inside = hot_zone(screen.frame, w, h).contains(mouse.x, mouse.y);
                     in_zone = inside;
-                    if dwell.update(inside, now, if shown { settings.hover_ms.max(CLOSE_MS) } else { settings.hover_ms }) && !away {
+                    if dwell.update(inside, now, if shown { close_wait(screen.frame, mouse.y, settings.hover_ms) } else { settings.hover_ms }) && !away {
                         if !shown {
                             show = true;
                             engaged = false;
