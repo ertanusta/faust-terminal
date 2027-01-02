@@ -39,7 +39,7 @@ port = 7717\nhover_ms = 150\nwidth = 0.86\nheight = 0.68\nhotkey = \"Alt+Shift+S
 # Tell me at the notch when a session needs me while Faust is hidden\nnotch_alerts = true\n\
 # Talk to Claude Code: \"Hey Asistan\"\nvoice = false\nvoice_hotkey = \"Alt+Shift+V\"\nvoice_language = \"tr-TR\"\n\
 # Seconds of silence after which what you said is sent\nvoice_pause = 3.0\n\
-# Replies read aloud after \"speak on\": a voice of the \"say\" command (empty: by language), words per minute\nreply_voice = \"\"\nreply_speed = 200\n\
+# Replies read aloud: a voice of the \"say\" command (empty: by language), words per minute\nreply_voice = \"\"\nreply_speed = 200\n\
 # The Claude Code folder, such as \"~/.claude-work\". Empty: ~/.claude and those used in Faust\nclaude_dir = \"\"\n";
 
 impl Default for Settings {

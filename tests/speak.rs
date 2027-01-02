@@ -1,4 +1,5 @@
 //! `faust speak-hook` as Claude Code runs it, with a stand-in for `say`.
+use faust::speak::Speaker;
 use serde_json::{json, Value};
 use std::{io::Write, os::unix::fs::PermissionsExt, path::Path, process::{Command, Stdio}, time::Duration};
 
@@ -32,12 +33,16 @@ fn silent(dir: &Path) -> bool {
     !dir.join("said").exists()
 }
 
+fn fake_say(d: &Path) {
+    std::fs::write(d.join("say"), format!("#!/bin/sh\necho \"$* $(cat)\" >> {}/said\n", d.display())).unwrap();
+    std::fs::set_permissions(d.join("say"), std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 #[test]
 fn only_the_session_that_was_turned_on_speaks() {
     let home = tempfile::tempdir().unwrap();
     let d = home.path();
-    std::fs::write(d.join("say"), format!("#!/bin/sh\necho \"$* $(cat)\" >> {}/said\n", d.display())).unwrap();
-    std::fs::set_permissions(d.join("say"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake_say(d);
     let prompt = |s, text| hook(d, s, "UserPromptSubmit", json!({"prompt": text}));
     let stop = |s, text| hook(d, s, "Stop", json!({"last_assistant_message": text}));
 
@@ -65,4 +70,47 @@ fn only_the_session_that_was_turned_on_speaks() {
     stop("a", "The session ended.");
     assert!(silent(d));
     assert_eq!(hook(d, "../x", "UserPromptSubmit", json!({"prompt": "speak on"})), "");
+}
+
+#[test]
+fn a_request_by_voice_is_answered_aloud_and_a_typed_one_in_silence() {
+    let home = tempfile::tempdir().unwrap();
+    let d = home.path();
+    fake_say(d);
+    let faust = Speaker::new(&d.join("config.toml"));
+    let prompt = |text| hook(d, "a", "UserPromptSubmit", json!({"prompt": text}));
+    let stop = |text| hook(d, "a", "Stop", json!({"last_assistant_message": text}));
+
+    faust.asked("a", "testleri  çalıştır");
+    // Typed while the spoken one waits its turn.
+    prompt("dosyayı aç");
+    stop("Typed.");
+    assert!(silent(d));
+    prompt("testleri çalıştır");
+    hook(d, "a", "Notification", json!({}));
+    assert!(said(d).contains("approval"));
+    stop("Spoken.");
+    assert!(said(d).contains("Spoken."));
+    prompt("teşekkürler");
+    stop("Typed again.");
+    assert!(silent(d));
+
+    // Dictated: only Claude Code knows the text.
+    faust.asked("a", "");
+    prompt("ne olduysa");
+    stop("Dictated.");
+    assert!(said(d).contains("Dictated."));
+
+    prompt("speak off");
+    faust.asked("a", "merhaba");
+    prompt("merhaba");
+    stop("Not even then.");
+    assert!(silent(d));
+    prompt("speak auto");
+    faust.asked("a", "merhaba");
+    prompt("merhaba");
+    stop("Aloud.");
+    assert!(said(d).contains("Aloud."));
+    hook(d, "a", "SessionEnd", json!({}));
+    assert!(!std::fs::read_dir(d.join("speak")).unwrap().flatten().any(|f| f.file_name().to_string_lossy().starts_with('a')));
 }

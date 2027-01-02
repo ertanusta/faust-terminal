@@ -103,16 +103,17 @@ Faust listens for its name on this Mac only. Claude Code's dictation sends the r
 
 ### Replies read aloud
 
-Type these in Claude Code. They do not reach Claude, so they cost no tokens.
+What you ask by voice is answered aloud, what you type is answered in silence. To change that for a session, type these in Claude Code. They do not reach Claude, so they cost no tokens.
 
 | Type | |
 |---|---|
-| `speak on` / `speak off` | Read the replies of this session aloud, or stop doing so |
+| `speak on` / `speak off` | Read every reply of this session aloud, or none |
+| `speak auto` | Back to answering aloud only what you ask by voice |
 | `speak stop`, <kbd>Esc</kbd> or <kbd>⌥ ⇧ V</kbd> | Be quiet now |
 | `speak again` | Read the whole last reply |
 | `speak full` / `speak short` | Read whole replies, or only the beginning and the final question |
 
-Only the sessions you turn on speak, and only in Faust. By voice: "Hey Asistan, sesli aç", "sus", "tekrar oku", "sesli kapat". Faust uses the voices of macOS and adds this to its own sessions only; nothing is installed in your Claude folder.
+Only sessions in Faust speak. By voice: "Hey Asistan, sesli aç", "sus", "tekrar oku", "sesli kapat". Faust uses the voices of macOS and adds this to its own sessions only; nothing is installed in your Claude folder.
 
 ## Themes
 
@@ -132,7 +133,7 @@ Faust has no Dock icon. Move the mouse to the notch to see it. On a Mac without 
 
 ## Usage
 
-The top right shows how much of your Claude account's 5-hour and weekly limits you have used. It appears after the first reply in a session you start in Faust, and fades when it is more than 30 minutes old. Faust reads it from the status line of its own sessions and does not change `~/.claude/settings.json`. If you have your own `statusLine`, Faust leaves it alone and does not show this.
+The top right shows how much of your Claude account's 5-hour and weekly limits you have used. It appears after the first reply in a session you start in Faust, and fades when it is more than 30 minutes old. Faust reads it from the status line of its own sessions and does not change `~/.claude/settings.json`. Your own `statusLine` keeps working; only if a project brings one, Faust leaves it alone and does not show this.
 
 ## Configuration
 
@@ -147,7 +148,7 @@ hotkey = "Alt+Shift+Space"
 ai_model = "haiku"   # model used by "# question"
 voice_hotkey = "Alt+Shift+V"
 voice_pause = 3.0    # seconds of silence after which what you said is sent
-reply_voice = ""     # voice for "speak on", see: say -v '?' (empty: by language)
+reply_voice = ""     # voice for the replies, see: say -v '?' (empty: by language)
 reply_speed = 200    # words per minute
 claude_dir = ""      # such as "~/.claude-work"; empty: ~/.claude
 ```

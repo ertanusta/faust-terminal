@@ -87,7 +87,7 @@ printf '{"session_id":"a","rate_limits":{}}' | sh -c "$(plutil -extract statusLi
 "##;
 
 #[tokio::test(flavor = "multi_thread")]
-async fn claude_in_a_pane_saves_its_usage_unless_the_user_has_a_status_line() {
+async fn claude_in_a_pane_saves_its_usage_next_to_the_users_own_status_line() {
     let (home, mut c, id) = zsh().await;
     let h = home.path();
     std::fs::create_dir_all(h.join("bin")).unwrap();
@@ -109,14 +109,25 @@ async fn claude_in_a_pane_saves_its_usage_unless_the_user_has_a_status_line() {
         assert!(c.screen.contains(args), "{command}: {:?}", c.screen);
     }
 
-    // If the user has their own status line, it stays.
+    // The user's own status line still runs, and gets the same input.
     std::fs::create_dir_all(h.join(".claude")).unwrap();
-    std::fs::write(h.join(".claude/settings.json"), r#"{"statusLine":{"type":"command","command":"date"}}"#).unwrap();
+    std::fs::write(h.join(".claude/settings.json"), r#"{"statusLine":{"type":"command","command":"echo \"mine[$(cat)]\"","padding":2}}"#).unwrap();
+    std::fs::remove_file(h.join("claude-usage.json")).unwrap();
     c.screen.clear();
     c.input(id, "claude -c; echo end-$((3+3))\r").await;
     c.see("end-6").await;
     let given = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(h.join("given.json")).unwrap()).unwrap();
-    assert_eq!((given().get("statusLine"), given().get("voice")), (None, None));
+    assert_eq!((&given()["statusLine"]["padding"], given().get("voice")), (&serde_json::json!(2), None));
+    assert!(c.screen.contains(r#"mine[{"session_id":"a","rate_limits":{}}]"#), "{:?}", c.screen);
+    assert_eq!(std::fs::read_to_string(h.join("claude-usage.json")).unwrap(), r#"{"session_id":"a","rate_limits":{}}"#);
+
+    // That of a project is left to Claude Code.
+    std::fs::create_dir_all(h.join("p/.claude")).unwrap();
+    std::fs::write(h.join("p/.claude/settings.json"), r#"{"statusLine":{"type":"command","command":"date"}}"#).unwrap();
+    c.screen.clear();
+    c.input(id, "cd p; claude -c; cd ..; echo end-$((5+5))\r").await;
+    c.see("end-10").await;
+    assert_eq!(given().get("statusLine"), None);
     assert_eq!(given()["hooks"].as_object().unwrap().len(), 4);
 
     // A Claude folder of any name is found, also if it is set for one command; voice needs the tap mode.
@@ -127,6 +138,12 @@ async fn claude_in_a_pane_saves_its_usage_unless_the_user_has_a_status_line() {
         c.see("end-8").await;
     }
     assert_eq!(given()["voice"]["mode"], "tap");
+    // The status line in ~/.claude does not count for another Claude folder.
+    std::fs::create_dir_all(h.join("q")).unwrap();
+    c.screen.clear();
+    c.input(id, "cd q; CLAUDE_CONFIG_DIR=~/.claude-tracker claude -c; cd ..; echo end-$((6+6))\r").await;
+    c.see("end-12").await;
+    assert_eq!(given()["statusLine"]["type"], "command");
     assert_eq!(std::fs::read_to_string(h.join("claude-dirs")).unwrap(), format!("{}/.claude-tracker\n", h.display()));
 }
 
@@ -226,4 +243,35 @@ async fn a_kept_session_with_an_odd_id_runs_nothing() {
     c.input(id, "echo next-$((1+1))\r").await;
     c.see("next-2").await;
     assert!(!h.join("ran").exists() && !c.screen.contains("--resume"), "{:?}", c.screen);
+}
+
+/// A program that sets up its own environment and then runs `claude`.
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_started_by_a_script_gets_the_settings_too() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let program = |path: &str, text: &str| {
+        std::fs::create_dir_all(h.join(path).parent().unwrap()).unwrap();
+        std::fs::write(h.join(path), text).unwrap();
+        std::fs::set_permissions(h.join(path), std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    program("real/claude", FAKE_CLAUDE);
+    program("real/claude-work", "#!/bin/sh\nCLAUDE_CONFIG_DIR=\"$HOME/.claude-work\"\nexport CLAUDE_CONFIG_DIR\nPATH='/nowhere/a b':\"$PATH\"\nexport PATH\nexec claude \"$@\"\n");
+    std::fs::write(h.join(".zshrc"), "PROMPT='ready> '\npath=(~/real $path)\n").unwrap();
+    let mut shell = Shell::zsh(&h.join("cfg")).unwrap();
+    for (k, v) in [("HOME", h), ("FAUST_USER_ZDOTDIR", h)] { shell.env.push((k.into(), v.display().to_string())) }
+    let mut c = Client::connect(start(shell, h).await, TOKEN).await;
+    let id = c.new_tab().await;
+    c.see("ready> ").await;
+    c.input(id, "claude-work 'fix it'; echo end-$((1+1))\r").await;
+    c.see("end-2").await;
+    let given: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(h.join("given.json")).unwrap()).unwrap();
+    assert_eq!(given["hooks"].as_object().unwrap().len(), 4);
+    assert!(c.screen.contains("} fix it]"), "{:?}", c.screen);
+    assert_eq!(std::fs::read_to_string(h.join("claude-dirs")).unwrap(), format!("{}/.claude-work\n", h.display()));
+
+    c.screen.clear();
+    c.input(id, "rm real/claude; path=($FAUST_DIR/bin /bin /usr/bin); claude; echo code-$?\r").await;
+    c.see("code-127").await;
+    assert!(c.screen.contains("claude: command not found"));
 }

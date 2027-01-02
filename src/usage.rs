@@ -1,7 +1,7 @@
 //! Usage of the Claude account (5-hour and weekly).
 //!
 //! Claude Code gives this information only to the status line command. `claude` in Faust's panes
-//! (shell/faust.zsh) writes that JSON to a file; it is read here, without connecting to the account.
+//! (shell/claude.zsh) writes that JSON to a file; it is read here, without connecting to the account.
 use serde::Serialize;
 use serde_json::Value;
 use std::{collections::HashMap, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};

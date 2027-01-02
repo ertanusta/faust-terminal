@@ -31,6 +31,7 @@ async fn a_request_is_pasted_and_sent_without_its_control_characters() {
     let dir = tempfile::tempdir().unwrap();
     let (mut c, hub, _) = session(dir.path(), "idle").await;
     assert!(hub.say("aç\x1b\rx"));
+    assert_eq!(std::fs::read_to_string(dir.path().join("speak/s1.asked")).unwrap(), "aç  x");
     c.see(&hex("\x1b[200~aç  x\x1b[201~\r")).await;
 }
 
@@ -42,6 +43,7 @@ async fn what_is_being_typed_is_not_sent() {
     c.see(&hex("ab")).await;
     assert_eq!(hub.dictate(), None);
     assert!(hub.say("c"));
+    assert!(!dir.path().join("speak/s1.asked").exists());
     c.see(&hex("\x1b[200~ c\x1b[201~")).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     c.input(pane, "z").await;
@@ -71,6 +73,7 @@ async fn dictation_is_started_ended_and_taken_back() {
 
     hub.dictate().unwrap();
     hub.finish_dictation(id, true);
+    assert_eq!(std::fs::read_to_string(dir.path().join("speak/s1.asked")).unwrap(), "");
     c.see("<7f><20><20><0d>").await;
 
     // Once the user presses a key, ending the dictation is theirs.
@@ -78,6 +81,7 @@ async fn dictation_is_started_ended_and_taken_back() {
     c.input(pane, " ").await;
     c.see("<0d><20><20>").await;
     hub.finish_dictation(id, false);
+    assert!(!dir.path().join("speak/s1.asked").exists());
     assert!(hub.interrupt());
     c.see("<0d><20><20><1b>").await;
 }

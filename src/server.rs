@@ -16,7 +16,7 @@ use std::{
     collections::{HashMap, VecDeque},
     io::{Read, Write},
     net::SocketAddr,
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{atomic::{AtomicU64, Ordering}, mpsc, Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -39,6 +39,13 @@ impl Shell {
         std::fs::create_dir_all(config_dir)?;
         std::fs::write(config_dir.join(".zshenv"), include_str!("../shell/zshenv"))?;
         std::fs::write(config_dir.join("faust.zsh"), include_str!("../shell/faust.zsh"))?;
+        let claude = config_dir.join("bin/claude");
+        std::fs::create_dir_all(claude.with_file_name(""))?;
+        // Renamed into place: another window may be running it.
+        let part = claude.with_extension("part");
+        std::fs::write(&part, include_str!("../shell/claude.zsh"))?;
+        std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(part, claude)?;
         let mut env = vec![("ZDOTDIR".to_string(), config_dir.display().to_string())];
         if let Ok(dir) = std::env::var("ZDOTDIR") {
             env.push(("FAUST_USER_ZDOTDIR".into(), dir));
@@ -280,7 +287,14 @@ impl Hub {
     /// Ends a dictation that is being recorded. `short`: Claude Code leaves the text in the prompt, so
     /// it is sent from here once it has been written.
     pub fn finish_dictation(self: &Arc<Self>, id: u32, short: bool) {
-        if self.end_dictation(id, b" ") && short {
+        let Some(session) = self.listener_in(id) else {
+            self.end_dictation(id, b" ");
+            return;
+        };
+        self.speaker().asked(&session.id, "");
+        if !self.end_dictation(id, b" ") {
+            self.speaker().not_asked(&session.id);
+        } else if short {
             let hub = self.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(1500));
@@ -316,6 +330,7 @@ impl Hub {
         let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
         let id = session.pane;
         let draft = self.inner.lock().unwrap().panes.get(&id).is_some_and(|p| p.draft);
+        if !draft { self.speaker().asked(&session.id, &text) }
         self.key(id, format!("\x1b[200~{}{text}\x1b[201~", if draft { " " } else { "" }).as_bytes());
         if !draft {
             let hub = self.clone();

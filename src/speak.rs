@@ -1,17 +1,19 @@
 //! Reads Claude's replies aloud. Claude Code in Faust's panes runs `faust speak-hook` for its events
-//! (see `shell/faust.zsh`), so nothing is installed into a Claude folder. Off until "speak on" is
-//! typed in a session, and only for that session.
-use crate::config;
+//! (see `shell/claude.zsh`), so nothing is installed into a Claude folder. A request made by voice is
+//! answered aloud and a typed one in silence, unless "speak on" or "speak off" is typed in the session.
+use crate::{config, kept};
 use objc2_foundation::NSString;
 use objc2_natural_language::NLLanguageRecognizer;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use serde::Deserialize;
 use serde_json::json;
-use std::{io::Write, os::unix::fs::{DirBuilderExt, OpenOptionsExt}, path::{Path, PathBuf}, process::{Command, Stdio}};
+use std::{io::Write, os::unix::fs::{DirBuilderExt, OpenOptionsExt}, path::{Path, PathBuf}, process::{Command, Stdio}, time::Duration};
 
 const SHORT: usize = 350;
 const FULL: usize = 4000;
-const HELP: &str = "speak on | off | stop | again | short | full";
+/// A dictated request reaches Claude at most this much later; it may wait for the one before it.
+const DICTATED: Duration = Duration::from_secs(600);
+const HELP: &str = "speak on | off | auto | stop | again | short | full";
 
 #[derive(Deserialize)]
 struct Happened {
@@ -43,23 +45,30 @@ impl Speaker {
         anyhow::ensure!(!e.session_id.is_empty() && e.session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'), "odd session id");
         let marker = self.dir.join(&e.session_id);
         let mode = std::fs::read_to_string(&marker).ok();
+        let (asked, aloud) = (marker.with_extension("asked"), marker.with_extension("aloud"));
+        let was_aloud = aloud.exists();
         if e.hook_event_name == "UserPromptSubmit" && let Some(command) = command(&e.prompt) {
-            let answer = self.obey(command, &marker, mode.is_some())?;
+            let answer = self.obey(command, &marker)?;
+            let _ = std::fs::remove_file(asked);
             // A blocked prompt never reaches Claude, so it costs no tokens.
             return Ok(Some(json!({"decision": "block", "reason": answer}).to_string()));
         }
         // Events of silent sessions must not interrupt the one that speaks.
-        let Some(mode) = mode else { return Ok(None) };
+        let speaks = match mode.as_deref() { Some("off") => false, Some(_) => true, None => was_aloud };
         match e.hook_event_name.as_str() {
-            "UserPromptSubmit" => self.hush(),
-            "SessionEnd" => {
-                std::fs::remove_file(marker)?;
-                self.hush();
+            "UserPromptSubmit" => {
+                if spoken(&asked, &e.prompt) { std::fs::rename(asked, aloud)? } else if was_aloud { std::fs::remove_file(aloud)? }
+                if speaks { self.hush() }
             }
+            "SessionEnd" => {
+                for file in [marker, asked, aloud] { let _ = std::fs::remove_file(file); }
+                if speaks { self.hush() }
+            }
+            _ if !speaks => {}
             "Stop" => {
                 let text = clean(&e.last_assistant_message.unwrap_or_default());
                 self.write("last.txt", &text)?;
-                self.speak(&shorten(&text, if mode == "full" { FULL } else { SHORT }))?;
+                self.speak(&shorten(&text, if mode.as_deref() == Some("full") { FULL } else { SHORT }))?;
             }
             "Notification" => {
                 let turkish = language(&self.last()).as_deref() == Some("tr");
@@ -70,14 +79,25 @@ impl Speaker {
         Ok(None)
     }
 
-    fn obey(&self, command: &str, marker: &Path, on: bool) -> anyhow::Result<&'static str> {
+    /// A request by voice is about to be sent to a session: its reply is to be read aloud. `text` is empty
+    /// if only Claude Code knows it, because it took the dictation.
+    pub fn asked(&self, session: &str, text: &str) {
+        if !kept::valid_id(session) { return }
+        if let Err(e) = self.write(&format!("{session}.asked"), text) { eprintln!("Could not note a spoken request: {e}") }
+    }
+
+    pub fn not_asked(&self, session: &str) {
+        if kept::valid_id(session) { let _ = std::fs::remove_file(self.dir.join(format!("{session}.asked"))); }
+    }
+
+    fn obey(&self, command: &str, marker: &Path) -> anyhow::Result<&'static str> {
         let name = marker.file_name().unwrap_or_default().to_string_lossy();
         Ok(match command {
-            "on" => { self.write(&name, "short")?; "Replies in this session are read aloud. To stop: speak off" }
+            "on" => { self.write(&name, "short")?; "Every reply in this session is read aloud. To stop: speak off" }
             "short" => { self.write(&name, "short")?; "Reading the beginning of each reply." }
             "full" => { self.write(&name, "full")?; "Reading whole replies." }
-            "off" if on => { std::fs::remove_file(marker)?; self.hush(); "Replies are no longer read aloud." }
-            "off" => "Replies are not being read aloud.",
+            "off" => { self.write(&name, "off")?; self.hush(); "No reply in this session is read aloud, also not to your voice. To change: speak auto" }
+            "auto" => { let _ = std::fs::remove_file(marker); "Requests by voice are answered aloud, typed ones in silence." }
             "stop" => { self.hush(); "Stopped." }
             "again" => { self.again()?; "Reading the last reply." }
             _ => HELP,
@@ -155,8 +175,18 @@ fn command(prompt: &str) -> Option<&'static str> {
     let words: Vec<_> = prompt.split_whitespace().collect();
     match words[..] {
         ["speak"] => Some("help"),
-        ["speak", word] => ["on", "off", "stop", "again", "short", "full"].into_iter().find(|c| *c == word),
+        ["speak", word] => ["on", "off", "auto", "stop", "again", "short", "full"].into_iter().find(|c| *c == word),
         _ => None,
+    }
+}
+
+/// Whether this prompt is the one that was spoken, and not one typed after it.
+fn spoken(asked: &Path, prompt: &str) -> bool {
+    let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    match std::fs::read_to_string(asked) {
+        Ok(text) if text.is_empty() => asked.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age < DICTATED)),
+        Ok(text) => words(prompt).contains(&words(&text)),
+        Err(_) => false,
     }
 }
 
